@@ -2314,7 +2314,7 @@ impl SchedulerEngine {
                     } else {
                         &[false, true]
                     };
-                    for allow_lru_evict in lru_passes {
+                    for &allow_lru_evict in lru_passes {
                         for cand in tier_slice {
                             let is_machine_home_hit = machine_home_node_key
                                 .as_ref()
@@ -4400,11 +4400,16 @@ impl SchedulerEngine {
         self.machine_sticks.retain(|_, v| now <= v.expires_at_ms);
         // 空闲解绑：清理各节点已过期的 held_seats（执行位占座），并唤醒释放了
         // 席位的节点上的排队请求（strict_hold 下新 session 靠这里被放行）。
+        // 先收集再唤醒，避免在持有 inner 锁 / dashmap 引用时调 try_handoff_for_node。
+        let mut freed = Vec::new();
         for entry in self.nodes.iter() {
-            let node_key = entry.key().clone();
-            if entry.value().prune_expired_held_seats(now) {
-                self.try_handoff_for_node(&node_key);
+            let mut st = entry.value().inner.lock();
+            if st.prune_expired_held_seats(now) {
+                freed.push(entry.key().clone());
             }
+        }
+        for k in freed {
+            self.try_handoff_for_node(&k);
         }
         self.prune_reset_watermarks(now);
         self.try_handoff_all_waiting_pools();
