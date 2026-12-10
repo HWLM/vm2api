@@ -1236,14 +1236,24 @@ export type VmQuotaView = {
   weekly_split: boolean
   /** 每日新建主会话上限；0 = 不限。 */
   daily_session_limit?: number
+  /** 每号空闲解绑秒数（池级值）。仅作类型占位：后端 quota_policy/quota_inherited 暂不内联。 */
+  session_idle_unbind_seconds?: number
+  /** 席位满策略（池级值）。仅作类型占位：后端 quota_policy/quota_inherited 暂不内联。 */
+  seat_full_policy?: SeatFullPolicyValue
 }
+
+export type SeatFullPolicyValue = 'lru_evict' | 'strict_hold'
 
 export type VmQuotaOverride = Omit<
   Partial<VmQuotaView>,
-  'daily_session_limit'
+  'daily_session_limit' | 'session_idle_unbind_seconds' | 'seat_full_policy'
 > & {
   /** null / 缺省 = 跟随全局分档；0 = 本槽覆盖不限；正整数 = 本槽每日上限。 */
   daily_session_limit?: number | null
+  /** null / 缺省 = 跟随池；0 = 现有行为；正整数 = 本槽空闲解绑秒数。 */
+  session_idle_unbind_seconds?: number | null
+  /** null / 缺省 = 跟随池。 */
+  seat_full_policy?: SeatFullPolicyValue | null
 }
 
 /** 单槽工作时段（`vm.policy.active_hours`）。start 晚于 end = 跨夜班次。 */

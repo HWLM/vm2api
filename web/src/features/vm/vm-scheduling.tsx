@@ -381,6 +381,9 @@ export function VmSchedulingBlock({
         {codex || !policy
           ? null
           : QUOTA_FIELDS.map(({ key, label }) => {
+              const overrideOnly =
+                key === 'session_idle_unbind_seconds' ||
+                key === 'seat_full_policy'
               const dailyInfo =
                 key === 'daily_session_limit' &&
                 vm.daily_sessions &&
@@ -393,7 +396,11 @@ export function VmSchedulingBlock({
                   : null
               const tileValue = daily
                 ? `${daily.used}/${daily.limit > 0 ? daily.limit : '不限'}`
-                : fmtQuota(key, policy[key])
+                : overrideOnly
+                  ? quotaOverride[key] != null
+                    ? fmtQuota(key, quotaOverride[key])
+                    : '跟随池'
+                  : fmtQuota(key, policy[key])
               const tzHint = daily
                 ? ` · ${daily.timezone}`
                 : dailyInfo
@@ -407,8 +414,12 @@ export function VmSchedulingBlock({
                   own={quotaOverride[key] != null}
                   title={
                     quotaOverride[key] != null
-                      ? `全局 ${fmtQuota(key, vm.quota_inherited?.[key])}${tzHint}`
-                      : `跟随全局${tzHint}`
+                      ? overrideOnly
+                        ? '当前实例单独指定；池级值见 设置 → 账号池'
+                        : `全局 ${fmtQuota(key, vm.quota_inherited?.[key])}${tzHint}`
+                      : overrideOnly
+                        ? '跟随池/全局'
+                        : `跟随全局${tzHint}`
                   }
                 />
               )
@@ -531,7 +542,10 @@ export function VmSchedulingEditor({ vm }: { vm: Vm }) {
     save.mutate(body)
   }
 
-  const setQuota = (key: QuotaKey, next: Partial<Knob<number | boolean>>) =>
+  const setQuota = (
+    key: QuotaKey,
+    next: Partial<Knob<number | boolean | string>>
+  ) =>
     setDraft({
       ...draft,
       quota: { ...draft.quota, [key]: { ...draft.quota[key], ...next } },
@@ -950,7 +964,11 @@ export function VmSchedulingEditor({ vm }: { vm: Vm }) {
                         key={key}
                         label={label}
                         desc={desc}
-                        inheritedText={fmtQuota(key, quotaBase[key])}
+                        inheritedText={
+                          kind === 'seconds' || kind === 'seat_policy'
+                            ? '池配置'
+                            : fmtQuota(key, quotaBase[key])
+                        }
                         own={k.own}
                         onOwnChange={(own) => setQuota(key, { own })}
                         disabled={pending}
@@ -995,6 +1013,48 @@ export function VmSchedulingEditor({ vm }: { vm: Vm }) {
                               disabled={pending}
                             />
                           </fieldset>
+                        ) : kind === 'seconds' ? (
+                          <fieldset
+                            disabled={pending}
+                            className='min-w-0 space-y-2 border-0 p-0'
+                          >
+                            <StepperSetting
+                              id={`vm-quota-${key}`}
+                              label='空闲解绑秒数'
+                              value={Number(k.value)}
+                              min={0}
+                              max={86400}
+                              step={60}
+                              unit='秒'
+                              fallback={0}
+                              onChange={(value) => setQuota(key, { value })}
+                            />
+                            <ChipGroup
+                              label={`${label}常用值`}
+                              value={Number(k.value)}
+                              options={withCurrent(
+                                [
+                                  [0, '0 现有行为'],
+                                  [600, '600（10分）'],
+                                  [900, '900（15分）'],
+                                ] as [number, string][],
+                                Number(k.value)
+                              )}
+                              onChange={(value) => setQuota(key, { value })}
+                              disabled={pending}
+                            />
+                          </fieldset>
+                        ) : kind === 'seat_policy' ? (
+                          <ChipGroup
+                            label={label}
+                            value={k.value as string}
+                            options={[
+                              ['lru_evict', '优先保可用'],
+                              ['strict_hold', '严格守上限'],
+                            ]}
+                            onChange={(value) => setQuota(key, { value })}
+                            disabled={pending}
+                          />
                         ) : (
                           <ChipGroup
                             label={label}
@@ -1011,7 +1071,7 @@ export function VmSchedulingEditor({ vm }: { vm: Vm }) {
                         )}
                       </KnobRow>
                     )
-                    return kind === 'int' ? (
+                    return kind === 'int' || kind === 'seconds' ? (
                       <div key={key} className='sm:col-span-2'>
                         {row}
                       </div>
