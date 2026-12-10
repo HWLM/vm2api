@@ -733,6 +733,7 @@ async fn anthropic_native_gates_quota_override_fable_weekly_split_large_cold_all
         block_on_7d: None,
         weekly_split: Some(true),
         daily_session_limit: Some(50),
+        ..Default::default()
     });
 
     let mut tier_limits = BTreeMap::new();
@@ -2210,6 +2211,7 @@ fn codex_vm_honors_per_node_quota_override_limits_and_block_flags() {
         block_on_7d: Some(true),
         weekly_split: None,
         daily_session_limit: None,
+        ..Default::default()
     });
     let pool = pool_with(node.clone());
     let snap = IndexedSnapshot::from_config(ConfigSnapshot {
@@ -2278,6 +2280,7 @@ fn codex_vm_honors_per_node_quota_override_limits_and_block_flags() {
             block_on_7d: Some(true),
             weekly_split: None,
             daily_session_limit: None,
+            ..Default::default()
         })),
         ..Default::default()
     });

@@ -358,6 +358,53 @@ async fn seat_full_policy_node_override_strict_hold_only_on_that_node() {
 }
 
 #[tokio::test]
+async fn seat_full_policy_node_override_lru_evict_under_pool_strict_hold() {
+    let clock = Arc::new(ManualClock::new(1_000_000));
+
+    // 池级 strict_hold；节点 a 覆盖为 lru_evict（放松），节点 b 继承 strict_hold。
+    let pool = PoolConfig {
+        id: CompactString::const_new("p1"),
+        seat_full_policy: SeatFullPolicy::StrictHold,
+        session_idle_unbind_seconds: 900,
+        session_sticky_enabled: true,
+        queue_wait_ms: 0,
+        members: vec![member("claude_vm:a", "a"), member("claude_vm:b", "b")],
+        ..Default::default()
+    };
+    let nodes = vec![
+        node_cfg_with_quota(
+            "claude_vm:a",
+            "a",
+            1,
+            NodeQuotaOverride {
+                seat_full_policy: Some(SeatFullPolicy::LruEvict),
+                ..Default::default()
+            },
+        ),
+        node_cfg("claude_vm:b", "b", 1),
+    ];
+    let eng = boot_nodes(clock.clone(), pool, nodes);
+
+    // 两个节点各占一个席位后释放 → 都是空闲占座。
+    let r1 = eng.acquire(req("r1", "s1")).await.unwrap();
+    commit(&eng, &r1.lease_id);
+    release_ok(&eng, &r1.lease_id);
+    let r2 = eng.acquire(req("r2", "s2")).await.unwrap();
+    commit(&eng, &r2.lease_id);
+    release_ok(&eng, &r2.lease_id);
+
+    // 新 session：池级 strict_hold 跳过 Pass 2，但节点 a 被 lru_evict 覆盖可被挤出；
+    // 继承 strict_hold 的 b 不得被挤出。
+    let r3 = eng.acquire(req("r3", "s3")).await;
+    assert!(r3.is_ok(), "lru_evict 覆盖的节点 a 应被挤出让新 session 进来");
+    assert_eq!(
+        r3.unwrap().selected_node.node_key,
+        "claude_vm:a",
+        "池级 strict_hold 下，lru_evict 覆盖的 a 应可被挤出，strict_hold 的 b 不得被挤出"
+    );
+}
+
+#[tokio::test]
 async fn idle_unbind_node_override_takes_effect() {
     let clock = Arc::new(ManualClock::new(1_000_000));
 

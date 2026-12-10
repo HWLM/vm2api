@@ -562,6 +562,17 @@ impl SchedulerEngine {
                     let hold_ttl_ms = snap_cur
                         .get_node(&binding.node_key)
                         .and_then(node_idle_unbind_seconds)
+                        .map(|s| {
+                            if s > 0 {
+                                s.saturating_mul(1000)
+                            } else {
+                                // 0 = 现有行为：回落旧空闲窗口（与 commit/release、池级 0 一致）。
+                                snap_cur
+                                    .get_pool(&binding.pool_id)
+                                    .map(|p| p.unbound_idle_first_window_seconds.saturating_mul(1000))
+                                    .unwrap_or(0)
+                            }
+                        })
                         .or_else(|| {
                             snap_cur.get_pool(&binding.pool_id).map(|p| {
                                 if p.session_idle_unbind_seconds > 0 {
@@ -775,6 +786,17 @@ impl SchedulerEngine {
                     let hold_ttl_ms = snap_cur
                         .get_node(&binding.node_key)
                         .and_then(node_idle_unbind_seconds)
+                        .map(|s| {
+                            if s > 0 {
+                                s.saturating_mul(1000)
+                            } else {
+                                // 0 = 现有行为：回落旧空闲窗口（与 commit/release、池级 0 一致）。
+                                snap_cur
+                                    .get_pool(&binding.pool_id)
+                                    .map(|p| p.unbound_idle_first_window_seconds.saturating_mul(1000))
+                                    .unwrap_or(0)
+                            }
+                        })
                         .or_else(|| {
                             snap_cur.get_pool(&binding.pool_id).map(|p| {
                                 if p.session_idle_unbind_seconds > 0 {
@@ -2331,13 +2353,10 @@ impl SchedulerEngine {
 
                     // strict_hold: 严格守每号并发 session 上限，跳过 Pass 2 的
                     // 提前 LRU 挤出（多出的 session 排队/503，不踢未满空闲时间的会话）。
-                    // 池级 strict_hold 整池只跑 Pass 1；节点级覆盖 strict_hold 只对该候选跳过 Pass 2。
-                    let pool_strict_hold = cur_pool.seat_full_policy == SeatFullPolicy::StrictHold;
+                    // 按「节点覆盖 > 池配置」逐候选判定：池级 strict_hold 下仍允许
+                    // 被 lru_evict 覆盖的节点跑 Pass 2（覆盖能放松，也能收紧）。
                     for pass in 0..2 {
                         let allow_lru_evict = pass == 1;
-                        if allow_lru_evict && pool_strict_hold {
-                            break;
-                        }
                         for cand in tier_slice {
                             if allow_lru_evict
                                 && node_seat_full_policy(cand.node_cfg)
