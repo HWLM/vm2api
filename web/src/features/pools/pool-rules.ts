@@ -8,6 +8,7 @@ import type {
   SchedulerExplainResponse,
   SchedulerPool,
   SchedulerPoolDraft,
+  SeatFullPolicy,
   SessionOverflowPolicy,
   SystemPromptMode,
   SystemPromptPreset,
@@ -32,6 +33,8 @@ export const POOL_LOCKED_DEFAULTS = {
   machine_ttl_seconds: 604800, // 7 天
   session_sticky_enabled: true,
   session_ttl_seconds: 86400, // 24 小时
+  session_idle_unbind_seconds: 0, // 0 = 保持现有行为；建议 600–900（10–15 分钟）
+  seat_full_policy: 'lru_evict' as SeatFullPolicy,
   session_overflow_policy: 'spill_immediately' as SessionOverflowPolicy, // D2: 满了就换
   session_busy_wait_ms: 0, // D2: 零干等
   unbound_idle_first_window_seconds: null as number | null,
@@ -58,6 +61,25 @@ export const POOL_QUEUE_MAX_LIMIT = 999
 export const SESSION_BUSY_WAIT_MAX_MS = 30000
 export const UNBOUND_IDLE_FIRST_WINDOW_MIN_SECONDS = 0
 export const UNBOUND_IDLE_FIRST_WINDOW_MAX_SECONDS = 86400
+export const SESSION_IDLE_UNBIND_MIN_SECONDS = 0
+export const SESSION_IDLE_UNBIND_MAX_SECONDS = 86400
+
+export function normalizeSessionIdleUnbindSeconds(raw: unknown): number {
+  if (raw === undefined || raw === null || raw === '') return 0
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return 0
+  return Math.min(
+    SESSION_IDLE_UNBIND_MAX_SECONDS,
+    Math.max(SESSION_IDLE_UNBIND_MIN_SECONDS, Math.trunc(n))
+  )
+}
+
+export function normalizeSeatFullPolicy(raw: unknown): SeatFullPolicy {
+  const s = String(raw || '')
+    .trim()
+    .toLowerCase()
+  return s === 'strict_hold' ? 'strict_hold' : 'lru_evict'
+}
 
 export function normalizeOptionalIdleFirstWindowSeconds(
   raw: unknown
@@ -166,6 +188,11 @@ export const SESSION_OVERFLOW_POLICY_LABELS: Record<
   strict: '严格守槽（strict）',
 }
 
+export const SEAT_FULL_POLICY_LABELS: Record<SeatFullPolicy, string> = {
+  lru_evict: '优先保可用（lru_evict · 默认，同层全满时提前挤出最久空闲占座）',
+  strict_hold: '严格守上限（strict_hold · 满座时排队或返回 503，绝不提前踢已有会话）',
+}
+
 export const JEV_PROFILE_LABELS: Record<JevProfile, string> = {
   inherit_global: '继承全局',
   enforce: '强制审查拦截',
@@ -241,6 +268,9 @@ export function createDefaultPoolDraft(
     machine_ttl_seconds: POOL_LOCKED_DEFAULTS.machine_ttl_seconds,
     session_sticky_enabled: POOL_LOCKED_DEFAULTS.session_sticky_enabled,
     session_ttl_seconds: POOL_LOCKED_DEFAULTS.session_ttl_seconds,
+    session_idle_unbind_seconds:
+      POOL_LOCKED_DEFAULTS.session_idle_unbind_seconds,
+    seat_full_policy: POOL_LOCKED_DEFAULTS.seat_full_policy,
     session_busy_wait_ms: POOL_LOCKED_DEFAULTS.session_busy_wait_ms,
     session_overflow_policy: POOL_LOCKED_DEFAULTS.session_overflow_policy,
     unbound_idle_first_window_seconds:
@@ -301,6 +331,10 @@ export function poolToDraft(pool: SchedulerPool): SchedulerPoolDraft {
     session_ttl_seconds: Number(
       pool.session_ttl_seconds ?? POOL_LOCKED_DEFAULTS.session_ttl_seconds
     ),
+    session_idle_unbind_seconds: normalizeSessionIdleUnbindSeconds(
+      pool.session_idle_unbind_seconds
+    ),
+    seat_full_policy: normalizeSeatFullPolicy(pool.seat_full_policy),
     session_busy_wait_ms: Number(
       pool.session_busy_wait_ms ?? POOL_LOCKED_DEFAULTS.session_busy_wait_ms
     ),
@@ -470,6 +504,10 @@ export function buildPoolPayload(
     machine_ttl_seconds: machineTtl,
     session_sticky_enabled: draft.session_sticky_enabled,
     session_ttl_seconds: sessionTtl,
+    session_idle_unbind_seconds: normalizeSessionIdleUnbindSeconds(
+      draft.session_idle_unbind_seconds
+    ),
+    seat_full_policy: normalizeSeatFullPolicy(draft.seat_full_policy),
     session_overflow_policy: draft.session_overflow_policy,
     session_busy_wait_ms: sessionBusyWait,
     unbound_idle_first_window_seconds: normalizeOptionalIdleFirstWindowSeconds(

@@ -17,6 +17,8 @@ import {
   normalizePoolPromptPreset,
   normalizeProviderScope,
   normalizeOptionalIdleFirstWindowSeconds,
+  normalizeSeatFullPolicy,
+  normalizeSessionIdleUnbindSeconds,
   POOL_LOCKED_DEFAULTS,
 } from './pool-rules'
 
@@ -91,6 +93,10 @@ function normalizePool(raw: Record<string, unknown>): SchedulerPool {
     session_ttl_seconds: Number(
       raw.session_ttl_seconds ?? POOL_LOCKED_DEFAULTS.session_ttl_seconds
     ),
+    session_idle_unbind_seconds: normalizeSessionIdleUnbindSeconds(
+      raw.session_idle_unbind_seconds
+    ),
+    seat_full_policy: normalizeSeatFullPolicy(raw.seat_full_policy),
     session_busy_wait_ms: Number(
       raw.session_busy_wait_ms ?? POOL_LOCKED_DEFAULTS.session_busy_wait_ms
     ),

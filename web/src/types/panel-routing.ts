@@ -1,7 +1,25 @@
-import type { MainPoolStrategy } from '@/types/panel-pools'
+import type { MainPoolStrategy, SeatFullPolicy } from '@/types/panel-pools'
 import type { RuntimeType } from '@/types/panel-vm'
 
 export type PoolStrategy = MainPoolStrategy
+export type { SeatFullPolicy }
+
+export const SESSION_IDLE_UNBIND_SECONDS_MIN = 0
+export const SESSION_IDLE_UNBIND_SECONDS_MAX = 86400
+export const SESSION_IDLE_UNBIND_SECONDS_DEFAULT = 0
+export const DEFAULT_SEAT_FULL_POLICY: SeatFullPolicy = 'lru_evict'
+
+/** `routing.pool`：全局账号池默认调度、并发主会话上限与空闲解绑策略。 */
+export type RoutingPoolConfig = {
+  strategy?: PoolStrategy
+  reset_priority?: boolean
+  max_primary_sessions?: number | null
+  max_subagents_per_session?: number | null
+  session_idle_unbind_seconds?: number
+  seat_full_policy?: SeatFullPolicy
+  queue_max?: number
+  fallback_wait_timeout_ms?: number
+}
 
 /** `routing.compatibility.persona_preset`。PUT 严格匹配，不做别名归一化。 */
 export type PersonaPreset = 'official' | 'official_full' | 'zero' | 'custom'
