@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import type { PoolStrategy } from '@/types/panel-routing'
+import type { PoolStrategy, SeatFullPolicy } from '@/types/panel-routing'
 import {
   ArrowRightLeft,
   Armchair,
@@ -31,6 +31,8 @@ import {
   effectiveSeatCap,
   normalizeModeBBuilderProfile,
   normalizeModeBMaxBuilders,
+  normalizePoolSeatFullPolicy,
+  normalizePoolSessionIdleUnbindSeconds,
   normalizePoolStrategy,
   type ModeBBuilderProfile,
 } from './routing-draft'
@@ -331,6 +333,10 @@ export function PoolPane({
     Math.max(1, numOf(inference, 'session_slots', SEAT_CAP_MAX))
   )
   const seatCap = effectiveSeatCap(pool, inference)
+  const idleUnbindSec = normalizePoolSessionIdleUnbindSeconds(
+    pool.session_idle_unbind_seconds
+  )
+  const seatFullPolicy = normalizePoolSeatFullPolicy(pool.seat_full_policy)
   const queueMax = numOf(pool, 'queue_max', POOL_DEFAULTS.queue_max)
   const fallbackWait = numOf(
     pool,
@@ -432,6 +438,12 @@ export function PoolPane({
       onPoolChange({
         max_primary_sessions: poolDraft.max_primary_sessions ?? null,
         max_subagents_per_session: poolDraft.max_subagents_per_session ?? null,
+        session_idle_unbind_seconds: normalizePoolSessionIdleUnbindSeconds(
+          poolDraft.session_idle_unbind_seconds
+        ),
+        seat_full_policy: normalizePoolSeatFullPolicy(
+          poolDraft.seat_full_policy
+        ),
       })
     } else if (open === 'queue') {
       onPoolChange({
@@ -509,8 +521,18 @@ export function PoolPane({
         <SummaryButton
           icon={Armchair}
           title='并发位容量'
-          value={`${seatCap} 个 / 实例`}
-          desc='按活跃会话占用，请求结束后即释放'
+          value={`${seatCap} 个 / 实例${
+            seatFullPolicy === 'strict_hold' ? ' · 严格守上限' : ''
+          }`}
+          desc={
+            idleUnbindSec > 0
+              ? `响应后空闲 ${idleUnbindSec}s 解绑（${
+                  seatFullPolicy === 'strict_hold'
+                    ? '满座排队或 503，不踢已有会话'
+                    : '满座可提前挤出空闲占座'
+                }）`
+              : '按活跃会话占用，支持配置空闲解绑与满座策略'
+          }
           pending={pendingCards ? !!pendingCards.seats : pending}
           disabled={saving}
           buttonRef={(node) => {
@@ -677,8 +699,13 @@ export function PoolPane({
                     )}
                   />
                 </div>
-                <div className='flex items-center justify-between gap-4 rounded-md border px-3 py-2.5'>
-                  <Label>主会话上限</Label>
+                <div className='flex flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2.5'>
+                  <div className='min-w-44 flex-1'>
+                    <Label>每号并发主会话上限（max_primary_sessions）</Label>
+                    <p className='text-xs leading-5 text-muted-foreground'>
+                      单台实例同一时间允许持有的主会话数量（1–20，留空表示不单独限制、跟随物理并发位上限）；超出部分自动分配到其他可用号。
+                    </p>
+                  </div>
                   <FamilyLimitSelect
                     label='主会话上限'
                     min={1}
@@ -692,6 +719,101 @@ export function PoolPane({
                       updateDraft('pool', { max_primary_sessions: value })
                     }
                   />
+                </div>
+                <div className='flex flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2.5'>
+                  <div className='min-w-44 flex-1'>
+                    <Label htmlFor='pool-session-idle-unbind-global'>
+                      空闲解绑秒数（session_idle_unbind_seconds）
+                    </Label>
+                    <p className='text-xs leading-5 text-muted-foreground'>
+                      按上一轮响应完成后起算，超过该秒数无新请求则解绑粘性并释放并发席位（不退还每日新会话额度；流式/长思考期间不计入空闲）。0
+                      表示保持现有默认行为，建议 600–900（10–15 分钟）。
+                    </p>
+                  </div>
+                  <div className='flex flex-wrap items-center gap-2'>
+                    <input
+                      id='pool-session-idle-unbind-global'
+                      aria-label='空闲解绑秒数'
+                      type='number'
+                      min={0}
+                      max={86400}
+                      step={60}
+                      className='h-9 w-28 rounded-md border bg-background px-2.5 font-mono text-sm tabular-nums'
+                      value={normalizePoolSessionIdleUnbindSeconds(
+                        poolDraft.session_idle_unbind_seconds
+                      )}
+                      onChange={(event) =>
+                        updateDraft('pool', {
+                          session_idle_unbind_seconds:
+                            normalizePoolSessionIdleUnbindSeconds(
+                              event.target.value
+                            ),
+                        })
+                      }
+                    />
+                    <div className='flex gap-1'>
+                      {(
+                        [
+                          [0, '默认(0)'],
+                          [600, '10分'],
+                          [900, '15分'],
+                        ] as const
+                      ).map(([sec, text]) => (
+                        <button
+                          key={sec}
+                          type='button'
+                          onClick={() =>
+                            updateDraft('pool', {
+                              session_idle_unbind_seconds: sec,
+                            })
+                          }
+                          className={cn(
+                            'cursor-pointer rounded-md border px-2 py-1 text-xs transition-colors',
+                            normalizePoolSessionIdleUnbindSeconds(
+                              poolDraft.session_idle_unbind_seconds
+                            ) === sec
+                              ? 'border-primary bg-primary/10 font-medium text-primary'
+                              : 'border-border bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground'
+                          )}
+                        >
+                          {text}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <div className='flex flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2.5'>
+                  <div className='min-w-44 flex-1'>
+                    <Label htmlFor='pool-seat-full-policy-global'>
+                      席位满策略（seat_full_policy）
+                    </Label>
+                    <p className='text-xs leading-5 text-muted-foreground'>
+                      严格守上限（strict_hold）在所有号都达并发上限时，新会话会排队或返回
+                      503，绝不提前踢已有会话；优先保可用（lru_evict）允许同层全满时提前挤出最久空闲占座。
+                    </p>
+                  </div>
+                  <select
+                    id='pool-seat-full-policy-global'
+                    aria-label='席位满策略'
+                    className='max-w-full rounded-md border bg-background px-2 py-1.5 text-sm'
+                    value={normalizePoolSeatFullPolicy(
+                      poolDraft.seat_full_policy
+                    )}
+                    onChange={(event) =>
+                      updateDraft('pool', {
+                        seat_full_policy: normalizePoolSeatFullPolicy(
+                          event.target.value
+                        ) as SeatFullPolicy,
+                      })
+                    }
+                  >
+                    <option value='lru_evict'>
+                      优先保可用（lru_evict · 默认）
+                    </option>
+                    <option value='strict_hold'>
+                      严格守上限（strict_hold · 满座排队或 503，不踢已有会话）
+                    </option>
+                  </select>
                 </div>
                 <div className='flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2.5'>
                   <Label>每会话子代理上限</Label>

@@ -58,6 +58,8 @@ function makePool(overrides: Partial<SchedulerPool> = {}): SchedulerPool {
     machine_ttl_seconds: 604800,
     session_sticky_enabled: true,
     session_ttl_seconds: 86400,
+    session_idle_unbind_seconds: 0,
+    seat_full_policy: 'lru_evict',
     session_busy_wait_ms: 0,
     session_overflow_policy: 'spill_immediately',
     system_prompt_mode: 'official',
@@ -79,6 +81,8 @@ describe('v4 locked defaults & provider prompt lock', () => {
     expect(POOL_LOCKED_DEFAULTS.session_busy_wait_ms).toBe(0)
     expect(POOL_LOCKED_DEFAULTS.machine_ttl_seconds).toBe(604800)
     expect(POOL_LOCKED_DEFAULTS.session_ttl_seconds).toBe(86400)
+    expect(POOL_LOCKED_DEFAULTS.session_idle_unbind_seconds).toBe(0)
+    expect(POOL_LOCKED_DEFAULTS.seat_full_policy).toBe('lru_evict')
     expect(POOL_LOCKED_DEFAULTS.session_queue_max).toBe(16)
     expect(POOL_LOCKED_DEFAULTS.session_queue_timeout_ms).toBe(60000)
     expect(POOL_LOCKED_DEFAULTS.system_prompt_mode).toBe('inherit_global')
@@ -89,6 +93,8 @@ describe('v4 locked defaults & provider prompt lock', () => {
     expect(draft.session_busy_wait_ms).toBe(0)
     expect(draft.machine_ttl_seconds).toBe(604800)
     expect(draft.session_ttl_seconds).toBe(86400)
+    expect(draft.session_idle_unbind_seconds).toBe(0)
+    expect(draft.seat_full_policy).toBe('lru_evict')
     expect(draft.session_queue_max).toBe(16)
     expect(draft.session_queue_timeout_ms).toBe(60000)
     expect(draft.system_prompt_mode).toBe('inherit_global')
@@ -125,6 +131,18 @@ describe('v4 locked defaults & provider prompt lock', () => {
         unbound_idle_first_window_seconds: null,
       }).unbound_idle_first_window_seconds
     ).toBeNull()
+    expect(
+      buildPoolPayload({
+        ...draft,
+        name: 'Strict Pool',
+        slug: 'strict-pool',
+        session_idle_unbind_seconds: 900,
+        seat_full_policy: 'strict_hold',
+      })
+    ).toMatchObject({
+      session_idle_unbind_seconds: 900,
+      seat_full_policy: 'strict_hold',
+    })
     expect(defaultSystemPromptModeForProvider('google')).toBe('passthrough')
     expect(defaultSystemPromptModeForProvider('gemini')).toBe('passthrough')
 

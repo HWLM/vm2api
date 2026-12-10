@@ -53,6 +53,8 @@ export type MainPoolLiveSummary = {
 export type SessionOverflowPolicy =
   'spill_immediately' | 'wait_then_spill' | 'strict'
 
+export type SeatFullPolicy = 'lru_evict' | 'strict_hold'
+
 export type SystemPromptMode =
   | 'official'
   | 'zero_inject'
@@ -182,6 +184,8 @@ export type SchedulerPool = {
   machine_ttl_seconds: number
   session_sticky_enabled: boolean
   session_ttl_seconds: number
+  session_idle_unbind_seconds: number
+  seat_full_policy: SeatFullPolicy
   session_busy_wait_ms: number
   session_overflow_policy: SessionOverflowPolicy
   unbound_idle_first_window_seconds?: number | null
@@ -229,6 +233,8 @@ export type SchedulerPoolDraft = {
   machine_ttl_seconds: number
   session_sticky_enabled: boolean
   session_ttl_seconds: number
+  session_idle_unbind_seconds: number
+  seat_full_policy: SeatFullPolicy
   session_busy_wait_ms: number
   session_overflow_policy: SessionOverflowPolicy
   unbound_idle_first_window_seconds: number | null

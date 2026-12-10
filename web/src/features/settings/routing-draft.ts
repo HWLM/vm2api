@@ -1,9 +1,14 @@
 import {
   DEFAULT_MODE_B_BUILDER_PROFILE,
+  DEFAULT_SEAT_FULL_POLICY,
   MODE_B_BUILDER_PROFILES,
   MODE_B_MAX_BUILDERS_MAX,
   MODE_B_MAX_BUILDERS_MIN,
+  SESSION_IDLE_UNBIND_SECONDS_DEFAULT,
+  SESSION_IDLE_UNBIND_SECONDS_MAX,
+  SESSION_IDLE_UNBIND_SECONDS_MIN,
   type ModeBBuilderProfile,
+  type SeatFullPolicy,
 } from '@/types/panel-routing'
 import type { OpenAIQuotaPolicy, QuotaTierPolicy } from '@/types/panel-vm'
 import {
@@ -46,6 +51,8 @@ export const POOL_DEFAULTS = {
   queue_max: 50,
   fallback_wait_timeout_ms: 30000,
   unbound_idle_first_window_seconds: 300,
+  session_idle_unbind_seconds: SESSION_IDLE_UNBIND_SECONDS_DEFAULT,
+  seat_full_policy: DEFAULT_SEAT_FULL_POLICY,
 }
 
 export function normalizeIdleFirstWindowSeconds(value: unknown): number | null {
@@ -54,6 +61,25 @@ export function normalizeIdleFirstWindowSeconds(value: unknown): number | null {
   const n = Number(value)
   if (!Number.isFinite(n)) return null
   return Math.min(86400, Math.max(0, Math.round(n)))
+}
+
+export function normalizePoolSessionIdleUnbindSeconds(value: unknown): number {
+  if (value === undefined || value === null || value === '') {
+    return SESSION_IDLE_UNBIND_SECONDS_DEFAULT
+  }
+  const n = Number(value)
+  if (!Number.isFinite(n)) return SESSION_IDLE_UNBIND_SECONDS_DEFAULT
+  return Math.min(
+    SESSION_IDLE_UNBIND_SECONDS_MAX,
+    Math.max(SESSION_IDLE_UNBIND_SECONDS_MIN, Math.trunc(n))
+  )
+}
+
+export function normalizePoolSeatFullPolicy(value: unknown): SeatFullPolicy {
+  const s = String(value ?? '')
+    .trim()
+    .toLowerCase()
+  return s === 'strict_hold' ? 'strict_hold' : DEFAULT_SEAT_FULL_POLICY
 }
 
 export const FAILOVER_DEFAULTS = {
@@ -522,6 +548,17 @@ export function buildRoutingSavePayload(
       nextPool.unbound_idle_first_window_seconds =
         normalizeIdleFirstWindowSeconds(pool.unbound_idle_first_window_seconds)
     }
+    if (
+      Object.prototype.hasOwnProperty.call(pool, 'session_idle_unbind_seconds')
+    ) {
+      nextPool.session_idle_unbind_seconds =
+        normalizePoolSessionIdleUnbindSeconds(pool.session_idle_unbind_seconds)
+    }
+    if (Object.prototype.hasOwnProperty.call(pool, 'seat_full_policy')) {
+      nextPool.seat_full_policy = normalizePoolSeatFullPolicy(
+        pool.seat_full_policy
+      )
+    }
     body.pool = nextPool
   }
   if (changedSections.has('codex')) {
@@ -892,6 +929,8 @@ export function computePendingCards(
           normalizeModeBMaxBuilders(di.mode_b_max_builders),
           dp.max_primary_sessions ?? null,
           dp.max_subagents_per_session ?? null,
+          normalizePoolSessionIdleUnbindSeconds(dp.session_idle_unbind_seconds),
+          normalizePoolSeatFullPolicy(dp.seat_full_policy),
         ],
         [
           numberOf(si.session_slots, 20),
@@ -900,6 +939,8 @@ export function computePendingCards(
           normalizeModeBMaxBuilders(si.mode_b_max_builders),
           sp.max_primary_sessions ?? null,
           sp.max_subagents_per_session ?? null,
+          normalizePoolSessionIdleUnbindSeconds(sp.session_idle_unbind_seconds),
+          normalizePoolSeatFullPolicy(sp.seat_full_policy),
         ]
       ),
       queue: !sameJson(

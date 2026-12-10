@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
   IntraTierStrategy,
   SchedulerPool,
+  SeatFullPolicy,
   SessionOverflowPolicy,
 } from '@/types/panel-pools'
 import {
@@ -53,13 +54,18 @@ import {
   POOL_QUEUE_MAX_MIN,
   POOL_QUEUE_WAIT_MAX_MS,
   POOL_QUEUE_WAIT_MIN_MS,
+  SEAT_FULL_POLICY_LABELS,
   SESSION_BUSY_WAIT_MAX_MS,
+  SESSION_IDLE_UNBIND_MAX_SECONDS,
+  SESSION_IDLE_UNBIND_MIN_SECONDS,
   SESSION_QUEUE_MAX_LIMIT,
   SESSION_QUEUE_MAX_MIN,
   SESSION_QUEUE_TIMEOUT_MAX_MS,
   SESSION_QUEUE_TIMEOUT_MIN_MS,
   SESSION_TTL_MAX_SECONDS,
   SESSION_TTL_MIN_SECONDS,
+  normalizeSeatFullPolicy,
+  normalizeSessionIdleUnbindSeconds,
   validateFallbackPool,
 } from './pool-rules'
 import {
@@ -110,6 +116,12 @@ export function PoolStickyTab({
     pool.session_sticky_enabled
   )
   const [sessionTtl, setSessionTtl] = useState(pool.session_ttl_seconds)
+  const [idleUnbindSeconds, setIdleUnbindSeconds] = useState(
+    normalizeSessionIdleUnbindSeconds(pool.session_idle_unbind_seconds)
+  )
+  const [seatFullPolicy, setSeatFullPolicy] = useState<SeatFullPolicy>(
+    normalizeSeatFullPolicy(pool.seat_full_policy)
+  )
   const [overflowPolicy, setOverflowPolicy] = useState<SessionOverflowPolicy>(
     pool.session_overflow_policy
   )
@@ -145,6 +157,10 @@ export function PoolStickyTab({
     setMachineTtl(pool.machine_ttl_seconds)
     setSessionEnabled(pool.session_sticky_enabled)
     setSessionTtl(pool.session_ttl_seconds)
+    setIdleUnbindSeconds(
+      normalizeSessionIdleUnbindSeconds(pool.session_idle_unbind_seconds)
+    )
+    setSeatFullPolicy(normalizeSeatFullPolicy(pool.seat_full_policy))
     setOverflowPolicy(pool.session_overflow_policy)
     setBusyWaitMs(pool.session_busy_wait_ms)
     setSessionQueueMax(pool.session_queue_max)
@@ -189,6 +205,9 @@ export function PoolStickyTab({
         machine_ttl_seconds: machineTtl,
         session_sticky_enabled: sessionEnabled,
         session_ttl_seconds: sessionTtl,
+        session_idle_unbind_seconds:
+          normalizeSessionIdleUnbindSeconds(idleUnbindSeconds),
+        seat_full_policy: seatFullPolicy,
         session_overflow_policy: overflowPolicy,
         session_busy_wait_ms:
           overflowPolicy === 'spill_immediately' ? 0 : busyWaitMs,
@@ -260,6 +279,9 @@ export function PoolStickyTab({
     machineTtl !== pool.machine_ttl_seconds ||
     sessionEnabled !== pool.session_sticky_enabled ||
     sessionTtl !== pool.session_ttl_seconds ||
+    normalizeSessionIdleUnbindSeconds(idleUnbindSeconds) !==
+      normalizeSessionIdleUnbindSeconds(pool.session_idle_unbind_seconds) ||
+    seatFullPolicy !== normalizeSeatFullPolicy(pool.seat_full_policy) ||
     overflowPolicy !== pool.session_overflow_policy ||
     (overflowPolicy === 'spill_immediately' ? 0 : busyWaitMs) !==
       pool.session_busy_wait_ms ||
@@ -355,6 +377,95 @@ export function PoolStickyTab({
               disabled={!sessionEnabled}
               onChange={setSessionTtl}
             />
+          </div>
+        </div>
+      </section>
+
+      {/* 会话并发席位空闲解绑与满座策略 */}
+      <section className='space-y-3 rounded-xl border bg-card p-4'>
+        <div>
+          <h3 className='text-sm font-semibold'>
+            每号并发会话席位：空闲解绑与满座策略
+          </h3>
+          <p className='text-xs text-muted-foreground'>
+            与每台实例的主会话上限（max_primary_sessions，在「设置 → 账号池 →
+            并发位容量」或单 VM 调度中设置）配合使用。空闲解绑按上一轮响应完成后起算，解绑后释放并发席位与粘性绑定，但不会退还每日新会话额度。
+          </p>
+        </div>
+        <div className='grid gap-4 md:grid-cols-2'>
+          <div className='space-y-1.5'>
+            <Label htmlFor='pool-session-idle-unbind' className='text-xs'>
+              空闲解绑秒数 session_idle_unbind_seconds（0–86400，0=保持现有行为，建议
+              600–900）
+            </Label>
+            <div className='flex flex-wrap items-center gap-2'>
+              <Input
+                id='pool-session-idle-unbind'
+                type='number'
+                min={SESSION_IDLE_UNBIND_MIN_SECONDS}
+                max={SESSION_IDLE_UNBIND_MAX_SECONDS}
+                step={60}
+                value={idleUnbindSeconds}
+                onChange={(e) =>
+                  setIdleUnbindSeconds(
+                    normalizeSessionIdleUnbindSeconds(e.target.value)
+                  )
+                }
+                className='h-8 w-32 font-mono text-xs tabular-nums'
+              />
+              <div className='flex flex-wrap gap-1'>
+                {(
+                  [
+                    [0, '0（默认）'],
+                    [600, '10 分钟'],
+                    [900, '15 分钟'],
+                  ] as const
+                ).map(([sec, label]) => (
+                  <button
+                    key={sec}
+                    type='button'
+                    onClick={() => setIdleUnbindSeconds(sec)}
+                    className={cn(
+                      'cursor-pointer rounded-md border px-2 py-0.5 text-[11px] transition-colors',
+                      idleUnbindSeconds === sec
+                        ? 'border-primary bg-primary/10 font-medium text-primary'
+                        : 'border-border bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground'
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className='text-[11px] leading-4 text-muted-foreground'>
+              上一轮响应完成后超过该时长无新请求，自动解绑粘性并释放并发席位（流式/长思考进行中不计入空闲）；设为
+              0 保持现有默认行为。
+            </p>
+          </div>
+          <div className='space-y-1.5'>
+            <Label htmlFor='pool-seat-full-policy' className='text-xs'>
+              席位满策略 seat_full_policy
+            </Label>
+            <Select
+              value={seatFullPolicy}
+              onValueChange={(v) => setSeatFullPolicy(v as SeatFullPolicy)}
+            >
+              <SelectTrigger id='pool-seat-full-policy' className='h-8 text-xs'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {(['lru_evict', 'strict_hold'] as const).map((policy) => (
+                  <SelectItem key={policy} value={policy}>
+                    {SEAT_FULL_POLICY_LABELS[policy]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className='text-[11px] leading-4 text-muted-foreground'>
+              {seatFullPolicy === 'strict_hold'
+                ? '严格守上限（strict_hold）：所有可用号均达并发会话上限时，新会话会按池队列等待或返回 503，绝不提前踢掉未满空闲时间的已有会话。'
+                : '优先保可用（lru_evict）：同优先级全部号满座时，允许提前挤出最久空闲占座，以尽量承接新会话。'}
+            </p>
           </div>
         </div>
       </section>

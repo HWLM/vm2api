@@ -6,6 +6,7 @@ import type {
   ProviderScope,
   SchedulerPool,
   SchedulerPoolDraft,
+  SeatFullPolicy,
   SessionOverflowPolicy,
   SystemPromptMode,
   SystemPromptPreset,
@@ -51,9 +52,13 @@ import {
   poolToDraft,
   PRESET_PLAN_TAGS,
   PROVIDER_SCOPE_LABELS,
+  SEAT_FULL_POLICY_LABELS,
+  SESSION_IDLE_UNBIND_MAX_SECONDS,
+  SESSION_IDLE_UNBIND_MIN_SECONDS,
   SESSION_OVERFLOW_POLICY_LABELS,
   SESSION_TTL_MAX_SECONDS,
   SESSION_TTL_MIN_SECONDS,
+  normalizeSessionIdleUnbindSeconds,
   slugifyPoolName,
   SYSTEM_PROMPT_MAX_BYTES,
   SYSTEM_PROMPT_MODE_LABELS,
@@ -637,6 +642,59 @@ export function PoolFormDialog({
                       setDraft((prev) => ({ ...prev, session_ttl_seconds }))
                     }
                   />
+                </div>
+                <div className='space-y-1.5'>
+                  <Label htmlFor='pool-form-idle-unbind'>
+                    空闲解绑秒数（0=默认，建议 600–900）
+                  </Label>
+                  <Input
+                    id='pool-form-idle-unbind'
+                    type='number'
+                    min={SESSION_IDLE_UNBIND_MIN_SECONDS}
+                    max={SESSION_IDLE_UNBIND_MAX_SECONDS}
+                    step={60}
+                    disabled={pending}
+                    value={draft.session_idle_unbind_seconds}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        session_idle_unbind_seconds:
+                          normalizeSessionIdleUnbindSeconds(e.target.value),
+                      }))
+                    }
+                  />
+                  <p className='text-[11px] leading-4 text-muted-foreground'>
+                    上一轮响应完成后超过该时长无新请求即解绑并释放并发席位（不退每日新会话额度）。
+                  </p>
+                </div>
+                <div className='space-y-1.5'>
+                  <Label htmlFor='pool-form-seat-full-policy'>
+                    席位满策略（seat_full_policy）
+                  </Label>
+                  <Select
+                    value={draft.seat_full_policy}
+                    disabled={pending}
+                    onValueChange={(v) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        seat_full_policy: v as SeatFullPolicy,
+                      }))
+                    }
+                  >
+                    <SelectTrigger id='pool-form-seat-full-policy'>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(['lru_evict', 'strict_hold'] as const).map((policy) => (
+                        <SelectItem key={policy} value={policy}>
+                          {SEAT_FULL_POLICY_LABELS[policy]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className='text-[11px] leading-4 text-muted-foreground'>
+                    strict_hold 满座时会排队或返回 503，不会提前踢已有会话。
+                  </p>
                 </div>
                 <div className='space-y-1.5'>
                   <Label htmlFor='pool-form-intra-strategy'>

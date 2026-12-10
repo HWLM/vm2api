@@ -717,6 +717,18 @@ export function PoolsListPage() {
                           ? formatTtlLabel(pool.session_ttl_seconds)
                           : '关'}
                       </span>
+                      {pool.session_idle_unbind_seconds > 0 ||
+                      pool.seat_full_policy === 'strict_hold' ? (
+                        <span>
+                          空闲解绑：
+                          {pool.session_idle_unbind_seconds > 0
+                            ? `${pool.session_idle_unbind_seconds}s`
+                            : '默认'}
+                          {pool.seat_full_policy === 'strict_hold'
+                            ? ' · 严格守上限'
+                            : ''}
+                        </span>
+                      ) : null}
                       <span>队列上限 {pool.session_queue_max}</span>
                     </div>
                   </CardContent>
