@@ -35,6 +35,8 @@ export const SCHEDULER_POOL_DEFAULTS = Object.freeze({
   machine_ttl_seconds: 604800,
   session_sticky_enabled: true,
   session_ttl_seconds: 86400,
+  session_idle_unbind_seconds: 0,
+  seat_full_policy: 'lru_evict',
   session_busy_wait_ms: 0,
   session_overflow_policy: 'spill_immediately',
   unbound_idle_first_window_seconds: null,
@@ -156,6 +158,8 @@ function rowToPool(row, members = []) {
     machine_ttl_seconds: Number(row.machine_ttl_seconds),
     session_sticky_enabled: Boolean(Number(row.session_sticky_enabled)),
     session_ttl_seconds: Number(row.session_ttl_seconds),
+    session_idle_unbind_seconds: Number(row.session_idle_unbind_seconds ?? 0),
+    seat_full_policy: row.seat_full_policy ?? 'lru_evict',
     session_busy_wait_ms: Number(row.session_busy_wait_ms),
     session_overflow_policy: row.session_overflow_policy,
     unbound_idle_first_window_seconds:
@@ -279,11 +283,12 @@ const LAZY_SYNC_STATEMENTS = Object.freeze({
         plan_tags_json, pool_role, sort_order, fallback_pool_id, allow_cross_prompt_fallback,
         intra_tier_strategy, session_queue_max, session_queue_timeout_ms, queue_wait_ms,
         queue_max, machine_sticky_enabled, machine_ttl_seconds, session_sticky_enabled,
-        session_ttl_seconds, session_busy_wait_ms, session_overflow_policy, unbound_idle_first_window_seconds,
+        session_ttl_seconds, session_idle_unbind_seconds, seat_full_policy,
+        session_busy_wait_ms, session_overflow_policy, unbound_idle_first_window_seconds,
         system_prompt_mode, system_prompt_preset, system_prompt_text, client_system_policy,
         jev_profile, required_runtime_capabilities_json, config_version, created_at, updated_at
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       )
     `,
   _updatePool: `
@@ -308,6 +313,8 @@ const LAZY_SYNC_STATEMENTS = Object.freeze({
         machine_ttl_seconds = ?,
         session_sticky_enabled = ?,
         session_ttl_seconds = ?,
+        session_idle_unbind_seconds = ?,
+        seat_full_policy = ?,
         session_busy_wait_ms = ?,
         session_overflow_policy = ?,
         unbound_idle_first_window_seconds = ?,
@@ -494,6 +501,8 @@ export class SchedulerPoolsRepo {
         Number(input.machine_ttl_seconds ?? SCHEDULER_POOL_DEFAULTS.machine_ttl_seconds),
         (input.session_sticky_enabled ?? SCHEDULER_POOL_DEFAULTS.session_sticky_enabled) ? 1 : 0,
         Number(input.session_ttl_seconds ?? SCHEDULER_POOL_DEFAULTS.session_ttl_seconds),
+        Number(input.session_idle_unbind_seconds ?? SCHEDULER_POOL_DEFAULTS.session_idle_unbind_seconds),
+        input.seat_full_policy ?? SCHEDULER_POOL_DEFAULTS.seat_full_policy,
         Number(input.session_busy_wait_ms ?? SCHEDULER_POOL_DEFAULTS.session_busy_wait_ms),
         input.session_overflow_policy ?? SCHEDULER_POOL_DEFAULTS.session_overflow_policy,
         normalizeNullableIdleFirstWindow(input.unbound_idle_first_window_seconds),
@@ -559,6 +568,8 @@ export class SchedulerPoolsRepo {
           ? 1
           : 0,
         patch.session_ttl_seconds !== undefined ? Number(patch.session_ttl_seconds) : existing.session_ttl_seconds,
+        patch.session_idle_unbind_seconds !== undefined ? Number(patch.session_idle_unbind_seconds) : existing.session_idle_unbind_seconds,
+        patch.seat_full_policy ?? existing.seat_full_policy,
         patch.session_busy_wait_ms !== undefined ? Number(patch.session_busy_wait_ms) : existing.session_busy_wait_ms,
         patch.session_overflow_policy ?? existing.session_overflow_policy,
         patch.unbound_idle_first_window_seconds !== undefined

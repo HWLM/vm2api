@@ -497,6 +497,24 @@ fn sticky_ssot_fields_backward_compat_and_defaults() {
 }
 
 #[test]
+fn seat_full_policy_and_idle_unbind_serde_defaults() {
+    // 默认：session_idle_unbind_seconds=0（保持现有行为）、seat_full_policy=lru_evict。
+    let def: PoolConfig = serde_json::from_str(r#"{"id":"p_default"}"#).unwrap();
+    assert_eq!(def.session_idle_unbind_seconds, 0);
+    assert_eq!(def.seat_full_policy, SeatFullPolicy::LruEvict);
+
+    // strict_hold 可被解析，且 round-trip 回 snake_case。
+    let sh: PoolConfig = serde_json::from_str(
+        r#"{"id":"p_sh","session_idle_unbind_seconds":900,"seat_full_policy":"strict_hold"}"#,
+    )
+    .unwrap();
+    assert_eq!(sh.session_idle_unbind_seconds, 900);
+    assert_eq!(sh.seat_full_policy, SeatFullPolicy::StrictHold);
+    let v = serde_json::to_value(&sh).unwrap();
+    assert_eq!(v["seat_full_policy"], "strict_hold");
+}
+
+#[test]
 fn phase1_pure_rust_ssot_telemetry_live_snapshot_and_idle_first_contracts() {
     let pool_default: PoolConfig = serde_json::from_str(r#"{"id":"pool_idle_def"}"#).unwrap();
     assert_eq!(pool_default.unbound_idle_first_window_seconds, 3_600);

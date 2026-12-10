@@ -820,6 +820,26 @@ impl NodeMutable {
         self.held_seats.remove(session_key).is_some()
     }
 
+    /// 心跳续期：若该 session 已有 held_seat，把其过期时间刷新为
+    /// `now + hold_ttl_ms`（只刷新、不新建）。用于长流式/长思考期间心跳续租时
+    /// 同步刷新占座，避免空闲解绑窗口在流式进行中被误判到期。
+    pub fn refresh_held_seat_ttl(
+        &mut self,
+        session_key: &ScopedSessionKey,
+        now_ms: u64,
+        hold_ttl_ms: u64,
+    ) -> bool {
+        if hold_ttl_ms == 0 {
+            return false;
+        }
+        if let Some(h) = self.held_seats.get_mut(session_key) {
+            h.held_until_ms = now_ms.saturating_add(hold_ttl_ms);
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn remove_held_seats_for_session_id(&mut self, session_id: &str) -> bool {
         if session_id.is_empty() || self.held_seats.is_empty() {
             return false;
@@ -1207,4 +1227,37 @@ fn is_quota_park_reason(reason: Option<&str>) -> bool {
         || lower.contains("5h")
         || lower.contains("7d")
         || lower.contains("limit")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scheduler_proto::ModelFamily;
+
+    /// `refresh_held_seat_ttl` 是真回归保护：旧代码根本没有这个方法（回退会让它编译失败）。
+    /// 覆盖三条语义：已有 held_seat 被刷新（held_until_ms 更新）、不存在的 session 不新建、
+    /// `hold_ttl_ms == 0` 直接返回 false 且不改值。
+    #[test]
+    fn refresh_held_seat_ttl_updates_existing_but_does_not_create() {
+        let mut st = NodeMutable::default();
+        let key = ScopedSessionKey::new("p1", ModelFamily::Claude, "s1");
+        let other = ScopedSessionKey::new("p1", ModelFamily::Claude, "s2");
+
+        // 先 upsert 一个 held_seat：now=1000、TTL=900 → held_until_ms = 1900。
+        st.upsert_held_seat(key.clone(), true, 1_000, 900);
+        assert_eq!(st.held_seats.get(&key).unwrap().held_until_ms, 1_900);
+
+        // 刷新：now=2000 → held_until_ms 应为 2000 + 900 = 2900，并返回 true。
+        assert!(st.refresh_held_seat_ttl(&key, 2_000, 900));
+        assert_eq!(st.held_seats.get(&key).unwrap().held_until_ms, 2_900);
+
+        // 不存在的 session：返回 false，且不新建。
+        assert!(!st.refresh_held_seat_ttl(&other, 2_000, 900));
+        assert!(st.held_seats.get(&other).is_none());
+        assert_eq!(st.held_seats.len(), 1);
+
+        // hold_ttl_ms == 0：直接返回 false，不改已有值。
+        assert!(!st.refresh_held_seat_ttl(&key, 3_000, 0));
+        assert_eq!(st.held_seats.get(&key).unwrap().held_until_ms, 2_900);
+    }
 }

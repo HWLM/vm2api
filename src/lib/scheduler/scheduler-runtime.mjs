@@ -3351,6 +3351,8 @@ export class SchedulerRuntime {
         machine_ttl_seconds: clampInt(p.machine_ttl_seconds, 60, 2_592_000, 604_800),
         session_sticky_enabled: p.session_sticky_enabled !== false,
         session_ttl_seconds: clampInt(p.session_ttl_seconds, 60, 604_800, 86_400),
+        session_idle_unbind_seconds: clampInt(p.session_idle_unbind_seconds, 0, 86_400, 0),
+        seat_full_policy: p.seat_full_policy === 'strict_hold' ? 'strict_hold' : 'lru_evict',
         session_busy_wait_ms: clampInt(p.session_busy_wait_ms, 0, 30_000, 0),
         session_overflow_policy: p.session_overflow_policy || 'spill_immediately',
         unbound_idle_first_window_seconds: hasIdleFirstWindow

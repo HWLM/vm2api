@@ -38,7 +38,7 @@ use scheduler_proto::{
     MemberRole, ModelFamily, NodeKey, NodePenaltyDto, NodeType, PoolAvailabilityState, PoolConfig,
     PoolId, PoolMemberConfig, Provider, ReleaseOutcome, ReleaseRequest, ReleaseResponse, RequestId,
     Role, ScheduleError, SchedulerEvent, SchedulerEventKind, ScopedMachineKey, ScopedSessionKey,
-    SelectedNodeInfo, SessionOverflowPolicy, StickyBindingDto, StickyDeleteKeyDto,
+    SelectedNodeInfo, SeatFullPolicy, SessionOverflowPolicy, StickyBindingDto, StickyDeleteKeyDto,
     StickyDeleteResponse, StickyListResponse, StickyQuery, StickyResetWatermarkDto,
     StickyScopeKind, SwitchRequest, TelemetryBatchRequest, TelemetryBatchResponse, TelemetrySource,
     UnrestRequest, UnrestResponse,
@@ -545,7 +545,13 @@ impl SchedulerEngine {
                     let snap_cur = self.config.load();
                     let hold_ttl_ms = snap_cur
                         .get_pool(&binding.pool_id)
-                        .map(|p| p.unbound_idle_first_window_seconds.saturating_mul(1000))
+                        .map(|p| {
+                            if p.session_idle_unbind_seconds > 0 {
+                                p.session_idle_unbind_seconds.saturating_mul(1000)
+                            } else {
+                                p.unbound_idle_first_window_seconds.saturating_mul(1000)
+                            }
+                        })
                         .unwrap_or(0);
                     if hold_ttl_ms > 0
                         && stick.last_seen_ms.saturating_add(hold_ttl_ms) > now
@@ -749,7 +755,13 @@ impl SchedulerEngine {
                     let snap_cur = self.config.load();
                     let hold_ttl_ms = snap_cur
                         .get_pool(&binding.pool_id)
-                        .map(|p| p.unbound_idle_first_window_seconds.saturating_mul(1000))
+                        .map(|p| {
+                            if p.session_idle_unbind_seconds > 0 {
+                                p.session_idle_unbind_seconds.saturating_mul(1000)
+                            } else {
+                                p.unbound_idle_first_window_seconds.saturating_mul(1000)
+                            }
+                        })
                         .unwrap_or(0);
                     if hold_ttl_ms > 0
                         && stick.last_seen_ms.saturating_add(hold_ttl_ms) > now
@@ -2295,7 +2307,14 @@ impl SchedulerEngine {
                     let tier_slice = &ranked[tier_start..tier_end];
                     tier_start = tier_end;
 
-                    for allow_lru_evict in [false, true] {
+                    // strict_hold: 严格守每号并发 session 上限，跳过 Pass 2 的
+                    // 提前 LRU 挤出（多出的 session 排队/503，不踢未满空闲时间的会话）。
+                    let lru_passes: &[bool] = if cur_pool.seat_full_policy == SeatFullPolicy::StrictHold {
+                        &[false]
+                    } else {
+                        &[false, true]
+                    };
+                    for &allow_lru_evict in lru_passes {
                         for cand in tier_slice {
                             let is_machine_home_hit = machine_home_node_key
                                 .as_ref()
@@ -3613,6 +3632,8 @@ impl SchedulerEngine {
         let new_exp = now.saturating_add(self.opts.lease_ttl_ms);
         let mut renewed = 0usize;
         let mut missing = Vec::new();
+        // 收集需要刷新 held_seat 的 (node_key, session_key, pool_id)。
+        let mut seat_refresh: Vec<(NodeKey, ScopedSessionKey, PoolId)> = Vec::new();
 
         for lid in req.lease_ids {
             if let Some(mut lease) = self.leases.get_mut(&lid) {
@@ -3620,11 +3641,37 @@ impl SchedulerEngine {
                 {
                     lease.expires_at_ms = new_exp;
                     renewed += 1;
+                    seat_refresh.push((
+                        lease.node_key.clone(),
+                        lease.session_key.clone(),
+                        lease.resolved_pool_id.clone(),
+                    ));
                 } else {
                     missing.push(lid);
                 }
             } else {
                 missing.push(lid);
+            }
+        }
+
+        // 长流式/长思考期间心跳续期：同步刷新 held_seat 的过期时间，避免空闲解绑
+        // 窗口在流式进行中被 reap 误判到期（仅当池配了 session_idle_unbind_seconds）。
+        if !seat_refresh.is_empty() {
+            let snap = self.config.load();
+            for (node_key, session_key, pool_id) in seat_refresh {
+                let hold_ttl_ms = snap
+                    .get_pool(&pool_id)
+                    .filter(|p| p.session_idle_unbind_seconds > 0)
+                    .map(|p| p.session_idle_unbind_seconds.saturating_mul(1000))
+                    .unwrap_or(0);
+                if hold_ttl_ms > 0 {
+                    if let Some(rt) = self.nodes.get(&node_key) {
+                        let mut st = rt.inner.lock();
+                        if st.refresh_held_seat_ttl(&session_key, now, hold_ttl_ms) {
+                            st.sync_fast(&rt.fast);
+                        }
+                    }
+                }
             }
         }
 
@@ -3715,11 +3762,18 @@ impl SchedulerEngine {
             let (sess_enabled, sess_ttl_ms, mach_enabled, mach_ttl_ms, hold_ttl_ms) = snap
                 .get_pool(&lease_snapshot.resolved_pool_id)
                 .map(|p| {
-                    let s_ttl = p.session_ttl_seconds.saturating_mul(1000);
-                    let h_ttl = p
-                        .unbound_idle_first_window_seconds
-                        .saturating_mul(1000)
-                        .min(s_ttl);
+                    let s_ttl = if p.session_idle_unbind_seconds > 0 {
+                        p.session_idle_unbind_seconds.saturating_mul(1000)
+                    } else {
+                        p.session_ttl_seconds.saturating_mul(1000)
+                    };
+                    let h_ttl = if p.session_idle_unbind_seconds > 0 {
+                        p.session_idle_unbind_seconds.saturating_mul(1000)
+                    } else {
+                        p.unbound_idle_first_window_seconds
+                            .saturating_mul(1000)
+                            .min(p.session_ttl_seconds.saturating_mul(1000))
+                    };
                     (
                         p.session_sticky_enabled,
                         s_ttl,
@@ -4053,10 +4107,15 @@ impl SchedulerEngine {
         if outcome == ReleaseOutcome::Ok && lease.committed && !lease.is_ephemeral_probe {
             let snap = self.config.load();
             if let Some(pool_cfg) = snap.get_pool(&lease.resolved_pool_id) {
-                let hold_ttl_ms = pool_cfg
-                    .unbound_idle_first_window_seconds
-                    .saturating_mul(1000)
-                    .min(pool_cfg.session_ttl_seconds.saturating_mul(1000));
+                let hold_ttl_ms = if pool_cfg.session_idle_unbind_seconds > 0 {
+                    // 空闲解绑：占座时长与粘性 TTL 统一取配置值（从响应完成起算）。
+                    pool_cfg.session_idle_unbind_seconds.saturating_mul(1000)
+                } else {
+                    pool_cfg
+                        .unbound_idle_first_window_seconds
+                        .saturating_mul(1000)
+                        .min(pool_cfg.session_ttl_seconds.saturating_mul(1000))
+                };
                 if pool_cfg.session_sticky_enabled && hold_ttl_ms > 0 {
                     self.record_node_held_seat(
                         &lease.node_key,
@@ -4367,6 +4426,19 @@ impl SchedulerEngine {
         self.session_latest_stick
             .retain(|_, v| now <= v.expires_at_ms);
         self.machine_sticks.retain(|_, v| now <= v.expires_at_ms);
+        // 空闲解绑：清理各节点已过期的 held_seats（执行位占座），并唤醒释放了
+        // 席位的节点上的排队请求（strict_hold 下新 session 靠这里被放行）。
+        // 先收集再唤醒，避免在持有 inner 锁 / dashmap 引用时调 try_handoff_for_node。
+        let mut freed = Vec::new();
+        for entry in self.nodes.iter() {
+            let mut st = entry.value().inner.lock();
+            if st.prune_expired_held_seats(now) {
+                freed.push(entry.key().clone());
+            }
+        }
+        for k in freed {
+            self.try_handoff_for_node(&k);
+        }
         self.prune_reset_watermarks(now);
         self.try_handoff_all_waiting_pools();
 

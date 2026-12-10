@@ -20,7 +20,7 @@ use scheduler_proto::{
     BackendNodeConfig, ClientSystemPolicy, ConfigSnapshot, DailySessionCreationDto, DrainResponse,
     IntraTierStrategy, JevProfile, MainPoolKind, MemberRole, ModelFamily, NodeCapacityConfig,
     NodePenaltyDto, NodeType, PoolConfig, PoolId, PoolMemberConfig, PoolRole, Provider,
-    ProviderScope, SessionOverflowPolicy, StickyBindingDto, StickyResetWatermarkDto,
+    ProviderScope, SeatFullPolicy, SessionOverflowPolicy, StickyBindingDto, StickyResetWatermarkDto,
     StickyScopeKind, SystemPromptMode, WeightTierMode,
 };
 use serde::{Deserialize, Serialize};
@@ -741,7 +741,8 @@ impl SchedulerPersistenceStore {
                         session_sticky_enabled, session_ttl_seconds, session_busy_wait_ms,
                         session_overflow_policy, system_prompt_mode, system_prompt_preset,
                         system_prompt_text, client_system_policy, jev_profile,
-                        required_runtime_capabilities_json
+                        required_runtime_capabilities_json,
+                        session_idle_unbind_seconds, seat_full_policy
                  FROM scheduler_pools
                  ORDER BY sort_order ASC, id ASC",
                 &[],
@@ -759,7 +760,9 @@ impl SchedulerPersistenceStore {
                             session_sticky_enabled, session_ttl_seconds, session_busy_wait_ms,
                             session_overflow_policy, system_prompt_mode, system_prompt_preset,
                             system_prompt_text, client_system_policy, jev_profile,
-                            '[]'::text AS required_runtime_capabilities_json
+                            '[]'::text AS required_runtime_capabilities_json,
+                            0::bigint AS session_idle_unbind_seconds,
+                            'lru_evict'::text AS seat_full_policy
                      FROM scheduler_pools
                      ORDER BY sort_order ASC, id ASC",
                     &[],
@@ -1042,6 +1045,8 @@ impl SchedulerPersistenceStore {
             let raw_client_policy: String = r.get(25);
             let raw_jev: String = r.get(26);
             let raw_caps: String = r.try_get(27).unwrap_or_else(|_| "[]".to_string());
+            let raw_idle_unbind: i64 = r.try_get(28).unwrap_or(0);
+            let raw_seat_full: String = r.try_get(29).unwrap_or_else(|_| "lru_evict".to_string());
 
             let members = members_by_pool.remove(&id).unwrap_or_default();
             let unbound_idle_first_window_seconds = if main_pool == Some(MainPoolKind::Anthropic)
@@ -1099,6 +1104,8 @@ impl SchedulerPersistenceStore {
                 client_system_policy: parse_client_system_policy(&raw_client_policy),
                 jev_profile: parse_jev_profile(&raw_jev),
                 required_runtime_capabilities: parse_json_string_list(&raw_caps),
+                session_idle_unbind_seconds: raw_idle_unbind.clamp(0, 86_400) as u64,
+                seat_full_policy: parse_seat_full_policy(&raw_seat_full),
                 members,
             });
         }
@@ -1279,6 +1286,13 @@ fn parse_session_overflow_policy(raw: &str) -> SessionOverflowPolicy {
         "wait_then_spill" => SessionOverflowPolicy::WaitThenSpill,
         "strict" => SessionOverflowPolicy::Strict,
         _ => SessionOverflowPolicy::SpillImmediately,
+    }
+}
+
+fn parse_seat_full_policy(raw: &str) -> SeatFullPolicy {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "strict_hold" => SeatFullPolicy::StrictHold,
+        _ => SeatFullPolicy::LruEvict,
     }
 }
 

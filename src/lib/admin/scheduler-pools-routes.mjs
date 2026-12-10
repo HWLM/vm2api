@@ -468,6 +468,18 @@ function validateAndNormalizePoolInput(body, { existing = null, routing = null }
     raw.session_ttl_seconds !== undefined
       ? parseIntInRange(raw.session_ttl_seconds, 60, 604_800, 'session_ttl_seconds')
       : (existing?.session_ttl_seconds ?? stickyDefaults.session_ttl_seconds)
+  const session_idle_unbind_seconds =
+    raw.session_idle_unbind_seconds !== undefined
+      ? parseIntInRange(raw.session_idle_unbind_seconds, 0, 86_400, 'session_idle_unbind_seconds')
+      : (existing?.session_idle_unbind_seconds ?? SCHEDULER_POOL_DEFAULTS.session_idle_unbind_seconds)
+  const seat_full_policy =
+    raw.seat_full_policy !== undefined
+      ? raw.seat_full_policy === 'lru_evict' || raw.seat_full_policy === 'strict_hold'
+        ? raw.seat_full_policy
+        : (() => {
+            throw Object.assign(new Error('seat_full_policy 仅支持 lru_evict 或 strict_hold'), { status: 400 })
+          })()
+      : (existing?.seat_full_policy ?? SCHEDULER_POOL_DEFAULTS.seat_full_policy)
   const session_queue_max =
     raw.session_queue_max !== undefined
       ? parseIntInRange(raw.session_queue_max, 1, 128, 'session_queue_max')
@@ -560,6 +572,8 @@ function validateAndNormalizePoolInput(body, { existing = null, routing = null }
         ? Boolean(raw.session_sticky_enabled)
         : (existing?.session_sticky_enabled ?? SCHEDULER_POOL_DEFAULTS.session_sticky_enabled),
     session_ttl_seconds,
+    session_idle_unbind_seconds,
+    seat_full_policy,
     session_busy_wait_ms,
     session_overflow_policy,
     unbound_idle_first_window_seconds,

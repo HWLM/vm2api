@@ -52,6 +52,17 @@ fn default_session_ttl_seconds() -> u64 {
 fn default_unbound_idle_first_window_seconds() -> u64 {
     3_600 // 1 hour
 }
+
+/// 席位满时策略：`lru_evict` 维持现有「优先保可用、提前挤出最老空闲占座」；
+/// `strict_hold` 严格守每号并发 session 上限，绝不提前踢未满空闲时间的会话。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeatFullPolicy {
+    #[default]
+    LruEvict,
+    StrictHold,
+}
+
 fn default_prompt_preset() -> CompactString {
     CompactString::const_new("official_full")
 }
@@ -550,6 +561,13 @@ pub struct PoolConfig {
     pub session_sticky_enabled: bool,
     #[serde(default = "default_session_ttl_seconds")]
     pub session_ttl_seconds: u64,
+    /// 每号并发主会话的空闲解绑阈值（秒）。0 = 保持现有行为（沿用
+    /// `unbound_idle_first_window_seconds` + `session_ttl_seconds`）。
+    #[serde(default)]
+    pub session_idle_unbind_seconds: u64,
+    /// 席位满时策略（见 [`SeatFullPolicy`]）。
+    #[serde(default)]
+    pub seat_full_policy: SeatFullPolicy,
     /// Locked D2 default: 0ms (spill immediately, no waiting).
     #[serde(default)]
     pub session_busy_wait_ms: u64,
@@ -612,6 +630,8 @@ impl Default for PoolConfig {
             machine_ttl_seconds: default_machine_ttl_seconds(),
             session_sticky_enabled: true,
             session_ttl_seconds: default_session_ttl_seconds(),
+            session_idle_unbind_seconds: 0,
+            seat_full_policy: SeatFullPolicy::LruEvict,
             session_busy_wait_ms: 0,
             session_overflow_policy: SessionOverflowPolicy::SpillImmediately,
             unbound_idle_first_window_seconds: default_unbound_idle_first_window_seconds(),
