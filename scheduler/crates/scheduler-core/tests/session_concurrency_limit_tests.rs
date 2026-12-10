@@ -445,4 +445,68 @@ async fn idle_unbind_node_override_takes_effect() {
     );
 }
 
+#[tokio::test]
+async fn reproduce_lru_evict_admits_ten_sequential_sessions() {
+    let clock = Arc::new(ManualClock::new(1_000_000));
+    // 复现线上 pool_497c652b 的配置：seat_full_policy=lru_evict（迁移 031 默认）、
+    // session_idle_unbind_seconds=0、unbound_idle_first_window_seconds=3600、max_sessions=2。
+    let pool = PoolConfig {
+        id: CompactString::const_new("p1"),
+        seat_full_policy: SeatFullPolicy::LruEvict,
+        session_idle_unbind_seconds: 0,
+        unbound_idle_first_window_seconds: 3600,
+        session_sticky_enabled: true,
+        queue_wait_ms: 0,
+        members: vec![member("claude_vm:a", "a")],
+        ..Default::default()
+    };
+    let eng = boot_nodes(clock.clone(), pool, vec![node_cfg("claude_vm:a", "a", 2)]);
+
+    let mut admitted = 0;
+    for i in 1..=10 {
+        let r = eng.acquire(req(&format!("r{i}"), &format!("s{i}"))).await;
+        if let Ok(lease) = r {
+            commit(&eng, &lease.lease_id);
+            release_ok(&eng, &lease.lease_id);
+            admitted += 1;
+        }
+    }
+    // lru_evict：每个新 session 都挤出最老空闲占座，10 个全进（不会只停在 2）。
+    assert_eq!(
+        admitted, 10,
+        "lru_evict 下 max_sessions=2 挡不住顺序新 session，10 个应全部被放行（挤出空闲占座）"
+    );
+}
+
+#[tokio::test]
+async fn strict_hold_blocks_sequential_sessions_beyond_capacity() {
+    let clock = Arc::new(ManualClock::new(1_000_000));
+    let pool = PoolConfig {
+        id: CompactString::const_new("p1"),
+        seat_full_policy: SeatFullPolicy::StrictHold,
+        session_idle_unbind_seconds: 0,
+        unbound_idle_first_window_seconds: 3600,
+        session_sticky_enabled: true,
+        queue_wait_ms: 0,
+        members: vec![member("claude_vm:a", "a")],
+        ..Default::default()
+    };
+    let eng = boot_nodes(clock.clone(), pool, vec![node_cfg("claude_vm:a", "a", 2)]);
+
+    let mut admitted = 0;
+    for i in 1..=10 {
+        let r = eng.acquire(req(&format!("r{i}"), &format!("s{i}"))).await;
+        if let Ok(lease) = r {
+            commit(&eng, &lease.lease_id);
+            release_ok(&eng, &lease.lease_id);
+            admitted += 1;
+        }
+    }
+    // strict_hold：空闲占座不挤，只放行前 2 个。
+    assert_eq!(
+        admitted, 2,
+        "strict_hold 下只有 2 个 session 应被放行，其余被空闲占座挡住"
+    );
+}
+
 
