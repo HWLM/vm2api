@@ -630,6 +630,8 @@ impl Default for PoolConfig {
             machine_ttl_seconds: default_machine_ttl_seconds(),
             session_sticky_enabled: true,
             session_ttl_seconds: default_session_ttl_seconds(),
+            session_idle_unbind_seconds: 0,
+            seat_full_policy: SeatFullPolicy::LruEvict,
             session_busy_wait_ms: 0,
             session_overflow_policy: SessionOverflowPolicy::SpillImmediately,
             unbound_idle_first_window_seconds: default_unbound_idle_first_window_seconds(),
