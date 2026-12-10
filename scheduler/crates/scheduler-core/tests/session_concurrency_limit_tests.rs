@@ -128,7 +128,13 @@ fn pool_with(policy: SeatFullPolicy, idle_unbind_seconds: u64) -> PoolConfig {
 }
 
 fn boot(clock: Arc<ManualClock>, pool: PoolConfig) -> Arc<SchedulerEngine> {
-    let eng = Arc::new(SchedulerEngine::with_clock(EngineOptions::default(), clock));
+    // lease_ttl_ms 拉长到远超空闲解绑窗口：这些用例会推进时钟 901s，若用默认 120s
+    // 租约 TTL，reap 会先把租约按超时释放（而非测空闲解绑）；生产里 Node 每 30s 心跳续租，
+    // 长流式不会触发租约超时。
+    let eng = Arc::new(SchedulerEngine::with_clock(
+        EngineOptions { lease_ttl_ms: 10_000_000, ..Default::default() },
+        clock,
+    ));
     eng.bootstrap(BootstrapRequest {
         controller_epoch: CompactString::const_new("ep1"),
         role: Role::Leader,
@@ -219,4 +225,36 @@ async fn active_session_is_not_unbound_during_long_stream() {
 
     release_ok(&eng, &r1.lease_id);
 }
+
+#[tokio::test]
+async fn heartbeat_refreshes_held_seat_during_long_stream() {
+    let clock = Arc::new(ManualClock::new(1_000_000));
+    let eng = boot(clock.clone(), pool_with(SeatFullPolicy::StrictHold, 900));
+
+    // turn 1：占座后释放 → 空闲占座（held_seat，TTL 900s）。
+    seat_then_idle(&eng, "s1").await;
+
+    // turn 2：同一 session 重新 acquire（active），模拟长流式/长思考进行中。
+    let r2 = eng.acquire(req("r2", "s1")).await.unwrap();
+    commit(&eng, &r2.lease_id);
+
+    // 模拟生产 30s 心跳续租：总时长 1200s 超过空闲解绑窗口 900s。
+    for _ in 0..40 {
+        clock.advance_ms(30_000);
+        eng.heartbeat(HeartbeatRequest {
+            controller_epoch: CompactString::const_new("ep1"),
+            lease_ids: vec![r2.lease_id.clone()],
+        });
+    }
+
+    // reap 后：租约被心跳续期未超时，held_seat 也被续期，s1 仍占席。
+    eng.reap_expired();
+    assert!(
+        eng.acquire(req("r3", "s2")).await.is_err(),
+        "长流式 + 心跳续期后 s1 仍占席，s2 不得进入"
+    );
+
+    release_ok(&eng, &r2.lease_id);
+}
+
 

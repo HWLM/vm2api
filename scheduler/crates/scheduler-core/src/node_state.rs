@@ -820,6 +820,26 @@ impl NodeMutable {
         self.held_seats.remove(session_key).is_some()
     }
 
+    /// 心跳续期：若该 session 已有 held_seat，把其过期时间刷新为
+    /// `now + hold_ttl_ms`（只刷新、不新建）。用于长流式/长思考期间心跳续租时
+    /// 同步刷新占座，避免空闲解绑窗口在流式进行中被误判到期。
+    pub fn refresh_held_seat_ttl(
+        &mut self,
+        session_key: &ScopedSessionKey,
+        now_ms: u64,
+        hold_ttl_ms: u64,
+    ) -> bool {
+        if hold_ttl_ms == 0 {
+            return false;
+        }
+        if let Some(h) = self.held_seats.get_mut(session_key) {
+            h.held_until_ms = now_ms.saturating_add(hold_ttl_ms);
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn remove_held_seats_for_session_id(&mut self, session_id: &str) -> bool {
         if session_id.is_empty() || self.held_seats.is_empty() {
             return false;

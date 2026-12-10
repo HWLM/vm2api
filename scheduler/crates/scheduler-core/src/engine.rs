@@ -3632,6 +3632,8 @@ impl SchedulerEngine {
         let new_exp = now.saturating_add(self.opts.lease_ttl_ms);
         let mut renewed = 0usize;
         let mut missing = Vec::new();
+        // 收集需要刷新 held_seat 的 (node_key, session_key, pool_id)。
+        let mut seat_refresh: Vec<(NodeKey, ScopedSessionKey, PoolId)> = Vec::new();
 
         for lid in req.lease_ids {
             if let Some(mut lease) = self.leases.get_mut(&lid) {
@@ -3639,11 +3641,37 @@ impl SchedulerEngine {
                 {
                     lease.expires_at_ms = new_exp;
                     renewed += 1;
+                    seat_refresh.push((
+                        lease.node_key.clone(),
+                        lease.session_key.clone(),
+                        lease.resolved_pool_id.clone(),
+                    ));
                 } else {
                     missing.push(lid);
                 }
             } else {
                 missing.push(lid);
+            }
+        }
+
+        // 长流式/长思考期间心跳续期：同步刷新 held_seat 的过期时间，避免空闲解绑
+        // 窗口在流式进行中被 reap 误判到期（仅当池配了 session_idle_unbind_seconds）。
+        if !seat_refresh.is_empty() {
+            let snap = self.config.load();
+            for (node_key, session_key, pool_id) in seat_refresh {
+                let hold_ttl_ms = snap
+                    .get_pool(&pool_id)
+                    .filter(|p| p.session_idle_unbind_seconds > 0)
+                    .map(|p| p.session_idle_unbind_seconds.saturating_mul(1000))
+                    .unwrap_or(0);
+                if hold_ttl_ms > 0 {
+                    if let Some(rt) = self.nodes.get(&node_key) {
+                        let mut st = rt.inner.lock();
+                        if st.refresh_held_seat_ttl(&session_key, now, hold_ttl_ms) {
+                            st.sync_fast(&rt.fast);
+                        }
+                    }
+                }
             }
         }
 
