@@ -6,7 +6,7 @@ import { DAILY_SESSION_LIMIT_MAX } from '@/features/settings/quota-values'
 
 export type Knob<T> = { own: boolean; value: T }
 export type QuotaKey = keyof VmQuotaView
-export type QuotaFieldKind = 'ratio' | 'bool' | 'int'
+export type QuotaFieldKind = 'ratio' | 'bool' | 'int' | 'seconds' | 'seat_policy'
 export type DayPreset = 'all' | 'weekday' | 'weekend' | 'custom'
 
 export const DEFAULT_SLOT_WEIGHT = 10
@@ -32,7 +32,7 @@ export type Draft = {
   level: 'auto' | number
   /** 同优先级权重（1–100）；own=false 跟随默认 10。 */
   weight: Knob<number>
-  quota: Record<QuotaKey, Knob<number | boolean>>
+  quota: Record<QuotaKey, Knob<number | boolean | string>>
   /** 工作时段；own=false = 跟随全局（24h 接单）。timezone 是已钉住的值，面板不改但要原样带回。 */
   hours: {
     own: boolean
@@ -89,6 +89,18 @@ export const QUOTA_FIELDS: {
     label: '每日新会话上限',
     desc: '单槽每日允许新建的主会话数；0 = 本槽不限（覆盖全局分档）。',
   },
+  {
+    key: 'session_idle_unbind_seconds',
+    kind: 'seconds',
+    label: '空闲解绑秒数',
+    desc: '上一轮响应完成后满该秒数即释放席位，让新 session 占用；0 = 现有行为（沿用旧空闲窗口）。',
+  },
+  {
+    key: 'seat_full_policy',
+    kind: 'seat_policy',
+    label: '席位满策略',
+    desc: 'strict_hold 严格守上限：满座排队或 503、绝不踢已有会话；lru_evict 挤最老空闲占座、优先保可用。',
+  },
 ]
 
 const QUOTA_FIELD_KIND: Record<QuotaKey, QuotaFieldKind> = Object.fromEntries(
@@ -110,6 +122,13 @@ export function fmtQuota(key: QuotaKey, value: unknown): string {
     const n = Math.max(0, Math.round(Number(value) || 0))
     return n > 0 ? `${n} 个/天` : '不限'
   }
+  if (kind === 'seconds') {
+    const n = Math.max(0, Math.round(Number(value) || 0))
+    return n > 0 ? `${n} 秒` : '现有行为'
+  }
+  if (kind === 'seat_policy') {
+    return value === 'strict_hold' ? '严格守上限' : '优先保可用'
+  }
   return value ? '开' : '关'
 }
 
@@ -129,7 +148,13 @@ export function draftOf(vm: Vm): Draft {
                 DAILY_SESSION_LIMIT_MAX,
                 Math.max(0, Math.round(Number(raw ?? 0) || 0))
               )
-            : Boolean(raw)
+            : kind === 'seconds'
+              ? Math.max(0, Math.round(Number(raw ?? 0) || 0))
+              : kind === 'seat_policy'
+                ? raw === 'strict_hold'
+                  ? 'strict_hold'
+                  : 'lru_evict'
+                : Boolean(raw)
       return [key, { own, value }]
     })
   ) as Draft['quota']
@@ -291,7 +316,13 @@ export function patchOf(vm: Vm, draft: Draft): VmPatch {
                 DAILY_SESSION_LIMIT_MAX,
                 Math.max(0, Math.round(Number(k.value) || 0))
               )
-            : Boolean(k.value)
+            : kind === 'seconds'
+              ? Math.max(0, Math.round(Number(k.value) || 0))
+              : kind === 'seat_policy'
+                ? k.value === 'strict_hold'
+                  ? 'strict_hold'
+                  : 'lru_evict'
+                : Boolean(k.value)
     }
     const prev = vm.quota_override || {}
     const same = QUOTA_FIELDS.every(
