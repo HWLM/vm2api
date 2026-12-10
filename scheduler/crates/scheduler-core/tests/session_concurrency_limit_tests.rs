@@ -131,8 +131,18 @@ fn boot(clock: Arc<ManualClock>, pool: PoolConfig) -> Arc<SchedulerEngine> {
     // lease_ttl_ms 拉长到远超空闲解绑窗口：这些用例会推进时钟 901s，若用默认 120s
     // 租约 TTL，reap 会先把租约按超时释放（而非测空闲解绑）；生产里 Node 每 30s 心跳续租，
     // 长流式不会触发租约超时。
+    boot_with_options(clock, 10_000_000, pool)
+}
+
+/// 显式指定 lease_ttl_ms 的 boot：`heartbeat_extends_held_seat_ttl_beyond_commit_when_lease_times_out`
+/// 需要租约能先于 held_seat 超时（短 TTL），才能观察「心跳刷新 vs 不刷新」的差异。
+fn boot_with_options(
+    clock: Arc<ManualClock>,
+    lease_ttl_ms: u64,
+    pool: PoolConfig,
+) -> Arc<SchedulerEngine> {
     let eng = Arc::new(SchedulerEngine::with_clock(
-        EngineOptions { lease_ttl_ms: 10_000_000, ..Default::default() },
+        EngineOptions { lease_ttl_ms, ..Default::default() },
         clock,
     ));
     eng.bootstrap(BootstrapRequest {
@@ -227,34 +237,41 @@ async fn active_session_is_not_unbound_during_long_stream() {
 }
 
 #[tokio::test]
-async fn heartbeat_refreshes_held_seat_during_long_stream() {
+async fn heartbeat_extends_held_seat_ttl_beyond_commit_when_lease_times_out() {
+    // 这条才真正能区分「心跳刷新 held_seat」与「不刷新」：
+    // 长流式心跳中断 → 租约按超时释放（Timeout 路径不重写 held_seat），
+    // held_seat 剩余 TTL 应「从最后一次心跳起算」而非「从 commit 起算」。
     let clock = Arc::new(ManualClock::new(1_000_000));
-    let eng = boot(clock.clone(), pool_with(SeatFullPolicy::StrictHold, 900));
+    let eng = boot_with_options(clock.clone(), 30_000, pool_with(SeatFullPolicy::StrictHold, 900));
 
-    // turn 1：占座后释放 → 空闲占座（held_seat，TTL 900s）。
-    seat_then_idle(&eng, "s1").await;
+    // s1 进入长流式：acquire + commit，commit 写 held_seat（held_until = commit + 900s = 1_900_000）。
+    let r1 = eng.acquire(req("r1", "s1")).await.unwrap();
+    commit(&eng, &r1.lease_id);
 
-    // turn 2：同一 session 重新 acquire（active），模拟长流式/长思考进行中。
-    let r2 = eng.acquire(req("r2", "s1")).await.unwrap();
-    commit(&eng, &r2.lease_id);
-
-    // 模拟生产 30s 心跳续租：总时长 1200s 超过空闲解绑窗口 900s。
-    for _ in 0..40 {
+    // 模拟生产 30s 心跳续租 + 刷新 held_seat：推进 600s（20 × 30s）。
+    // 有刷新时 held_until 更新为 1_600_000 + 900_000 = 2_500_000；无刷新时仍为 1_900_000。
+    for _ in 0..20 {
         clock.advance_ms(30_000);
         eng.heartbeat(HeartbeatRequest {
             controller_epoch: CompactString::const_new("ep1"),
-            lease_ids: vec![r2.lease_id.clone()],
+            lease_ids: vec![r1.lease_id.clone()],
         });
     }
 
-    // reap 后：租约被心跳续期未超时，held_seat 也被续期，s1 仍占席。
+    // 心跳中断，推进 60s 让租约（TTL 30s）超时，reap 以 Timeout 释放：active_sessions 移除 s1，
+    // 但 held_seat 不被重写，保留「最后一次心跳」或「commit」写下的 TTL。
+    clock.advance_ms(60_000);
     eng.reap_expired();
-    assert!(
-        eng.acquire(req("r3", "s2")).await.is_err(),
-        "长流式 + 心跳续期后 s1 仍占席，s2 不得进入"
-    );
 
-    release_ok(&eng, &r2.lease_id);
+    // 推进到 2_000_000：介于「commit 起算到期点(1_900_000)」与「最后心跳起算到期点(2_500_000)」之间。
+    clock.advance_ms(340_000);
+    eng.reap_expired();
+
+    // 有心跳刷新：held_seat 仍有效（2_500_000 > 2_000_000）→ strict_hold 满座，s2 拿不到号。
+    assert!(
+        eng.acquire(req("r2", "s2")).await.is_err(),
+        "心跳刷新 held_seat 后，租约超时释放仍应从最后一次心跳起算空闲窗口，s2 不得进入"
+    );
 }
 
 
