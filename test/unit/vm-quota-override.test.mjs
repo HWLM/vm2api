@@ -134,6 +134,31 @@ test('per-VM daily_session_limit override parses, applies, and renders vmQuotaVi
   assert.equal(vmQuotaView(basePolicy, baseQuota).daily_session_limit, 0)
 })
 
+test('per-VM session_idle_unbind_seconds / seat_full_policy override parse', () => {
+  assert.deepEqual(parseVmQuotaOverride({ session_idle_unbind_seconds: null }), { ok: true, value: null })
+  assert.deepEqual(parseVmQuotaOverride({ session_idle_unbind_seconds: 900 }), {
+    ok: true,
+    value: { session_idle_unbind_seconds: 900 },
+  })
+  assert.deepEqual(parseVmQuotaOverride({ seat_full_policy: 'strict_hold' }), {
+    ok: true,
+    value: { seat_full_policy: 'strict_hold' },
+  })
+  assert.deepEqual(parseVmQuotaOverride({ seat_full_policy: 'lru_evict' }), {
+    ok: true,
+    value: { seat_full_policy: 'lru_evict' },
+  })
+  for (const bad of [-1, 86_401, 1.5, '900']) {
+    assert.equal(parseVmQuotaOverride({ session_idle_unbind_seconds: bad }).ok, false, `reject ${String(bad)}`)
+  }
+  assert.equal(parseVmQuotaOverride({ seat_full_policy: 'evict_all' }).ok, false)
+  assert.equal(parseVmQuotaOverride({ seat_full_policy: true }).ok, false)
+  assert.deepEqual(
+    vmQuotaOverrideOf({ policy: { quota: { session_idle_unbind_seconds: 900, seat_full_policy: 'strict_hold' } } }),
+    { session_idle_unbind_seconds: 900, seat_full_policy: 'strict_hold' },
+  )
+})
+
 test('resolveAnthropicSessionTier covers all 6 tiers, default_claude_ai veto, free/unknown, and Codex bypass', () => {
   assert.deepEqual(DAILY_SESSION_TIERS, ['default', 'pro', 'max_5x', 'max_20x', 'team', 'enterprise'])
 

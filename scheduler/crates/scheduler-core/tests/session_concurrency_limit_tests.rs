@@ -36,6 +36,17 @@ fn node_cfg(key: &str, id: &str, max_sess: u32) -> BackendNodeConfig {
     }
 }
 
+fn node_cfg_with_quota(
+    key: &str,
+    id: &str,
+    max_sess: u32,
+    quota: NodeQuotaOverride,
+) -> BackendNodeConfig {
+    let mut n = node_cfg(key, id, max_sess);
+    n.quota_override = Some(quota);
+    n
+}
+
 fn member(key: &str, id: &str) -> PoolMemberConfig {
     PoolMemberConfig {
         node_key: CompactString::from(key),
@@ -171,6 +182,31 @@ async fn seat_then_idle(eng: &SchedulerEngine, sid: &str) {
     release_ok(eng, &r.lease_id);
 }
 
+/// 多节点 boot：per-VM 覆盖测试需要同一池里有多个 VM。
+fn boot_nodes(clock: Arc<ManualClock>, pool: PoolConfig, nodes: Vec<BackendNodeConfig>) -> Arc<SchedulerEngine> {
+    let eng = Arc::new(SchedulerEngine::with_clock(
+        EngineOptions { lease_ttl_ms: 10_000_000, ..Default::default() },
+        clock,
+    ));
+    eng.bootstrap(BootstrapRequest {
+        controller_epoch: CompactString::const_new("ep1"),
+        role: Role::Leader,
+        config_version: Some(1),
+        config_snapshot: ConfigSnapshot {
+            config_version: 1,
+            pools: vec![pool],
+            nodes,
+            ..Default::default()
+        },
+        active_sticky_bindings: vec![],
+        active_penalties: vec![],
+        initial_telemetry: vec![],
+        sticky_reset_watermarks: vec![],
+        daily_session_creations: vec![],
+    });
+    eng
+}
+
 #[tokio::test]
 async fn strict_hold_does_not_evict_idle_seat_when_full() {
     let clock = Arc::new(ManualClock::new(1_000_000));
@@ -271,6 +307,94 @@ async fn heartbeat_extends_held_seat_ttl_beyond_commit_when_lease_times_out() {
     assert!(
         eng.acquire(req("r2", "s2")).await.is_err(),
         "心跳刷新 held_seat 后，租约超时释放仍应从最后一次心跳起算空闲窗口，s2 不得进入"
+    );
+}
+
+#[tokio::test]
+async fn seat_full_policy_node_override_strict_hold_only_on_that_node() {
+    let clock = Arc::new(ManualClock::new(1_000_000));
+
+    // 池级 lru_evict；节点 a 覆盖为 strict_hold，节点 b 继承池级 lru_evict。
+    let pool = PoolConfig {
+        id: CompactString::const_new("p1"),
+        seat_full_policy: SeatFullPolicy::LruEvict,
+        session_idle_unbind_seconds: 900,
+        session_sticky_enabled: true,
+        queue_wait_ms: 0,
+        members: vec![member("claude_vm:a", "a"), member("claude_vm:b", "b")],
+        ..Default::default()
+    };
+    let nodes = vec![
+        node_cfg_with_quota(
+            "claude_vm:a",
+            "a",
+            1,
+            NodeQuotaOverride {
+                seat_full_policy: Some(SeatFullPolicy::StrictHold),
+                ..Default::default()
+            },
+        ),
+        node_cfg("claude_vm:b", "b", 1),
+    ];
+    let eng = boot_nodes(clock.clone(), pool, nodes);
+
+    // 两个节点各占一个席位后释放 → 都是空闲占座。
+    let r1 = eng.acquire(req("r1", "s1")).await.unwrap();
+    commit(&eng, &r1.lease_id);
+    release_ok(&eng, &r1.lease_id);
+    let r2 = eng.acquire(req("r2", "s2")).await.unwrap();
+    commit(&eng, &r2.lease_id);
+    release_ok(&eng, &r2.lease_id);
+
+    // 新 session：池级 lru_evict 会挤空闲占座；但 a 被 strict_hold 覆盖不挤，
+    // 只能落在 lru_evict 的 b。
+    let r3 = eng.acquire(req("r3", "s3")).await;
+    assert!(r3.is_ok(), "lru_evict 节点应挤出一个空闲占座让新 session 进来");
+    assert_eq!(
+        r3.unwrap().selected_node.node_key,
+        "claude_vm:b",
+        "strict_hold 覆盖的节点 a 不得被挤出，新 session 应落在 lru_evict 的节点 b"
+    );
+}
+
+#[tokio::test]
+async fn idle_unbind_node_override_takes_effect() {
+    let clock = Arc::new(ManualClock::new(1_000_000));
+
+    // 池级 session_idle_unbind_seconds=0（旧行为：unbound_idle_first_window=3600s），
+    // 节点 a 覆盖为 900s；strict_hold 下空闲占座拦住新 session。
+    let pool = PoolConfig {
+        id: CompactString::const_new("p1"),
+        seat_full_policy: SeatFullPolicy::StrictHold,
+        session_idle_unbind_seconds: 0,
+        session_sticky_enabled: true,
+        queue_wait_ms: 0,
+        members: vec![member("claude_vm:a", "a")],
+        ..Default::default()
+    };
+    let nodes = vec![node_cfg_with_quota(
+        "claude_vm:a",
+        "a",
+        1,
+        NodeQuotaOverride {
+            session_idle_unbind_seconds: Some(900),
+            ..Default::default()
+        },
+    )];
+    let eng = boot_nodes(clock.clone(), pool, nodes);
+
+    let r1 = eng.acquire(req("r1", "s1")).await.unwrap();
+    commit(&eng, &r1.lease_id);
+    release_ok(&eng, &r1.lease_id);
+
+    // 推进 901s（超过节点覆盖 900s，但远小于池旧窗口 3600s）→ reap 释放 held_seat。
+    clock.advance_ms(901_000);
+    eng.reap_expired();
+
+    // 若走池旧窗口(3600s)此时仍占座；节点覆盖 900s 已到期，新 session 可进。
+    assert!(
+        eng.acquire(req("r2", "s2")).await.is_ok(),
+        "节点覆盖 900s 到期后应释放席位（而非池旧窗口 3600s）"
     );
 }
 

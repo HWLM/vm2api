@@ -53,6 +53,22 @@ use tokio::sync::{Notify, broadcast, oneshot};
 const RESET_WATERMARK_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const RESET_WATERMARK_MAX_ENTRIES: usize = 4096;
 
+/// Per-VM override of the pool's idle unbind threshold (seconds). `None` = inherit pool value.
+#[inline]
+fn node_idle_unbind_seconds(node: &BackendNodeConfig) -> Option<u64> {
+    node.quota_override
+        .as_ref()
+        .and_then(|q| q.session_idle_unbind_seconds)
+}
+
+/// Per-VM override of the pool's seat-full policy. `None` = inherit pool value.
+#[inline]
+fn node_seat_full_policy(node: &BackendNodeConfig) -> Option<SeatFullPolicy> {
+    node.quota_override
+        .as_ref()
+        .and_then(|q| q.seat_full_policy)
+}
+
 #[derive(Clone, Debug)]
 struct LatestSessionStick {
     pool_id: PoolId,
@@ -544,13 +560,16 @@ impl SchedulerEngine {
                     );
                     let snap_cur = self.config.load();
                     let hold_ttl_ms = snap_cur
-                        .get_pool(&binding.pool_id)
-                        .map(|p| {
-                            if p.session_idle_unbind_seconds > 0 {
-                                p.session_idle_unbind_seconds.saturating_mul(1000)
-                            } else {
-                                p.unbound_idle_first_window_seconds.saturating_mul(1000)
-                            }
+                        .get_node(&binding.node_key)
+                        .and_then(node_idle_unbind_seconds)
+                        .or_else(|| {
+                            snap_cur.get_pool(&binding.pool_id).map(|p| {
+                                if p.session_idle_unbind_seconds > 0 {
+                                    p.session_idle_unbind_seconds.saturating_mul(1000)
+                                } else {
+                                    p.unbound_idle_first_window_seconds.saturating_mul(1000)
+                                }
+                            })
                         })
                         .unwrap_or(0);
                     if hold_ttl_ms > 0
@@ -754,13 +773,16 @@ impl SchedulerEngine {
                     );
                     let snap_cur = self.config.load();
                     let hold_ttl_ms = snap_cur
-                        .get_pool(&binding.pool_id)
-                        .map(|p| {
-                            if p.session_idle_unbind_seconds > 0 {
-                                p.session_idle_unbind_seconds.saturating_mul(1000)
-                            } else {
-                                p.unbound_idle_first_window_seconds.saturating_mul(1000)
-                            }
+                        .get_node(&binding.node_key)
+                        .and_then(node_idle_unbind_seconds)
+                        .or_else(|| {
+                            snap_cur.get_pool(&binding.pool_id).map(|p| {
+                                if p.session_idle_unbind_seconds > 0 {
+                                    p.session_idle_unbind_seconds.saturating_mul(1000)
+                                } else {
+                                    p.unbound_idle_first_window_seconds.saturating_mul(1000)
+                                }
+                            })
                         })
                         .unwrap_or(0);
                     if hold_ttl_ms > 0
@@ -2309,13 +2331,21 @@ impl SchedulerEngine {
 
                     // strict_hold: 严格守每号并发 session 上限，跳过 Pass 2 的
                     // 提前 LRU 挤出（多出的 session 排队/503，不踢未满空闲时间的会话）。
-                    let lru_passes: &[bool] = if cur_pool.seat_full_policy == SeatFullPolicy::StrictHold {
-                        &[false]
-                    } else {
-                        &[false, true]
-                    };
-                    for &allow_lru_evict in lru_passes {
+                    // 池级 strict_hold 整池只跑 Pass 1；节点级覆盖 strict_hold 只对该候选跳过 Pass 2。
+                    let pool_strict_hold = cur_pool.seat_full_policy == SeatFullPolicy::StrictHold;
+                    for pass in 0..2 {
+                        let allow_lru_evict = pass == 1;
+                        if allow_lru_evict && pool_strict_hold {
+                            break;
+                        }
                         for cand in tier_slice {
+                            if allow_lru_evict
+                                && node_seat_full_policy(cand.node_cfg)
+                                    .unwrap_or(cur_pool.seat_full_policy)
+                                    == SeatFullPolicy::StrictHold
+                            {
+                                continue;
+                            }
                             let is_machine_home_hit = machine_home_node_key
                                 .as_ref()
                                 .is_some_and(|hk| *hk == cand.node_key)
@@ -3659,10 +3689,13 @@ impl SchedulerEngine {
         if !seat_refresh.is_empty() {
             let snap = self.config.load();
             for (node_key, session_key, pool_id) in seat_refresh {
+                // 节点级覆盖优先：pool 的 idle_unbind 秒数，被 VM 覆盖值替换（None = 继承池）。
                 let hold_ttl_ms = snap
-                    .get_pool(&pool_id)
-                    .filter(|p| p.session_idle_unbind_seconds > 0)
-                    .map(|p| p.session_idle_unbind_seconds.saturating_mul(1000))
+                    .get_node(&node_key)
+                    .and_then(node_idle_unbind_seconds)
+                    .or_else(|| snap.get_pool(&pool_id).map(|p| p.session_idle_unbind_seconds))
+                    .filter(|&s| s > 0)
+                    .map(|s| s.saturating_mul(1000))
                     .unwrap_or(0);
                 if hold_ttl_ms > 0 {
                     if let Some(rt) = self.nodes.get(&node_key) {
@@ -3759,16 +3792,25 @@ impl SchedulerEngine {
         }
 
         if !lease_snapshot.is_ephemeral_probe {
+            // 节点级覆盖优先：VM 的 idle_unbind 覆盖值替换池值（None = 继承池）。
+            let effective_idle_unbind = snap
+                .get_node(&lease_snapshot.node_key)
+                .and_then(node_idle_unbind_seconds)
+                .or_else(|| {
+                    snap.get_pool(&lease_snapshot.resolved_pool_id)
+                        .map(|p| p.session_idle_unbind_seconds)
+                })
+                .unwrap_or(0);
             let (sess_enabled, sess_ttl_ms, mach_enabled, mach_ttl_ms, hold_ttl_ms) = snap
                 .get_pool(&lease_snapshot.resolved_pool_id)
                 .map(|p| {
-                    let s_ttl = if p.session_idle_unbind_seconds > 0 {
-                        p.session_idle_unbind_seconds.saturating_mul(1000)
+                    let s_ttl = if effective_idle_unbind > 0 {
+                        effective_idle_unbind.saturating_mul(1000)
                     } else {
                         p.session_ttl_seconds.saturating_mul(1000)
                     };
-                    let h_ttl = if p.session_idle_unbind_seconds > 0 {
-                        p.session_idle_unbind_seconds.saturating_mul(1000)
+                    let h_ttl = if effective_idle_unbind > 0 {
+                        effective_idle_unbind.saturating_mul(1000)
                     } else {
                         p.unbound_idle_first_window_seconds
                             .saturating_mul(1000)
@@ -4107,9 +4149,14 @@ impl SchedulerEngine {
         if outcome == ReleaseOutcome::Ok && lease.committed && !lease.is_ephemeral_probe {
             let snap = self.config.load();
             if let Some(pool_cfg) = snap.get_pool(&lease.resolved_pool_id) {
-                let hold_ttl_ms = if pool_cfg.session_idle_unbind_seconds > 0 {
+                // 节点级覆盖优先：VM 的 idle_unbind 覆盖值替换池值（None = 继承池）。
+                let effective_idle_unbind = snap
+                    .get_node(&lease.node_key)
+                    .and_then(node_idle_unbind_seconds)
+                    .unwrap_or(pool_cfg.session_idle_unbind_seconds);
+                let hold_ttl_ms = if effective_idle_unbind > 0 {
                     // 空闲解绑：占座时长与粘性 TTL 统一取配置值（从响应完成起算）。
-                    pool_cfg.session_idle_unbind_seconds.saturating_mul(1000)
+                    effective_idle_unbind.saturating_mul(1000)
                 } else {
                     pool_cfg
                         .unbound_idle_first_window_seconds
