@@ -158,7 +158,7 @@ async fn seat_then_idle(eng: &SchedulerEngine, sid: &str) {
 #[tokio::test]
 async fn strict_hold_does_not_evict_idle_seat_when_full() {
     let clock = Arc::new(ManualClock::new(1_000_000));
-    let eng = boot(clock, pool_with(SeatFullPolicy::StrictHold, 900));
+    let eng = boot(clock.clone(), pool_with(SeatFullPolicy::StrictHold, 900));
 
     // s1 占座后释放 → 空闲占座（未满 900s 空闲）。
     seat_then_idle(&eng, "s1").await;
@@ -171,7 +171,7 @@ async fn strict_hold_does_not_evict_idle_seat_when_full() {
 #[tokio::test]
 async fn lru_evict_keeps_original_behavior_evicting_oldest_idle_seat() {
     let clock = Arc::new(ManualClock::new(1_000_000));
-    let eng = boot(clock, pool_with(SeatFullPolicy::LruEvict, 900));
+    let eng = boot(clock.clone(), pool_with(SeatFullPolicy::LruEvict, 900));
 
     seat_then_idle(&eng, "s1").await;
 
@@ -184,7 +184,7 @@ async fn lru_evict_keeps_original_behavior_evicting_oldest_idle_seat() {
 #[tokio::test]
 async fn idle_unbind_releases_held_seat_and_sticky_then_wakes_new_session() {
     let clock = Arc::new(ManualClock::new(1_000_000));
-    let eng = boot(clock, pool_with(SeatFullPolicy::StrictHold, 900));
+    let eng = boot(clock.clone(), pool_with(SeatFullPolicy::StrictHold, 900));
 
     seat_then_idle(&eng, "s1").await;
 
@@ -204,11 +204,11 @@ async fn idle_unbind_releases_held_seat_and_sticky_then_wakes_new_session() {
 #[tokio::test]
 async fn active_session_is_not_unbound_during_long_stream() {
     let clock = Arc::new(ManualClock::new(1_000_000));
-    let eng = boot(clock, pool_with(SeatFullPolicy::StrictHold, 900));
+    let eng = boot(clock.clone(), pool_with(SeatFullPolicy::StrictHold, 900));
 
     // s1 处于 active（未 release，模拟长流式/长思考进行中）。
     let r1 = eng.acquire(req("r1", "s1")).await.unwrap();
-    commit(eng, &r1.lease_id);
+    commit(&eng, &r1.lease_id);
 
     // 推进超过空闲解绑阈值，reap 不得解绑 active 会话。
     clock.advance_ms(901_000);
@@ -217,6 +217,6 @@ async fn active_session_is_not_unbound_during_long_stream() {
     // s1 仍占席（active），strict_hold 下 s2 拿不到号。
     assert!(eng.acquire(req("r2", "s2")).await.is_err(), "active 会话不得被空闲解绑");
 
-    release_ok(eng, &r1.lease_id);
+    release_ok(&eng, &r1.lease_id);
 }
 
