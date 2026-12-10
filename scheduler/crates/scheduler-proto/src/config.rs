@@ -481,6 +481,12 @@ pub struct NodeQuotaOverride {
     pub weekly_split: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daily_session_limit: Option<u32>,
+    /// Per-VM override of the pool's idle unbind threshold (seconds). `None` = inherit pool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_idle_unbind_seconds: Option<u64>,
+    /// Per-VM override of the pool's seat-full policy. `None` = inherit pool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat_full_policy: Option<SeatFullPolicy>,
 }
 
 /// Per-node active working hours window (`start`/`end` in `"HH:MM"`).

@@ -15,6 +15,8 @@ const FIELDS = {
   block_on_7d: { kind: 'bool' },
   weekly_split: { kind: 'bool' },
   daily_session_limit: { kind: 'int', min: 0, max: 100_000 },
+  session_idle_unbind_seconds: { kind: 'int', min: 0, max: 86_400 },
+  seat_full_policy: { kind: 'seat_full_policy' },
 }
 
 export const VM_QUOTA_FIELDS = Object.keys(FIELDS)
@@ -29,6 +31,11 @@ function parseField(key, value) {
       return { ok: false, error: `${key} must be an integer from ${spec.min} to ${spec.max}` }
     }
     return { ok: true, value }
+  }
+  if (spec.kind === 'seat_full_policy') {
+    return value === 'lru_evict' || value === 'strict_hold'
+      ? { ok: true, value }
+      : { ok: false, error: `${key} must be 'lru_evict' or 'strict_hold'` }
   }
   const n = typeof value === 'number' ? value : Number.NaN
   if (!Number.isFinite(n) || n < 0.3 || n > 1) return { ok: false, error: `${key} must be a ratio from 0.3 to 1` }
