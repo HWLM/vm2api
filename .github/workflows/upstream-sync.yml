@@ -115,13 +115,32 @@ jobs:
           title="sync: 合并上游 ${UPSTREAM_REF}（$(date -u +%Y-%m-%d)）"
           number=$(gh pr list --head "$SYNC_BRANCH" --state open --json number --jq '.[0].number // empty')
           if [ -n "$number" ]; then
-            gh pr edit "$number" --title "$title" --body-file upstream-sync-report.md
+            gh pr edit "$number" --title "$title" --body-file upstream-sync-report.md \
+              || echo "::warning::PR #$number 更新失败（可能同样受组织 workflow 权限限制）"
             echo "更新已有 PR #$number"
           else
-            gh pr create --base "$BASE_BRANCH" --head "$SYNC_BRANCH" \
-              --title "$title" --body-file upstream-sync-report.md
-            number=$(gh pr list --head "$SYNC_BRANCH" --state open --json number --jq '.[0].number')
-            echo "新建 PR #$number"
+            # 组织的 Actions 策略可能禁止 workflow 建 PR（"Write permissions for workflows
+            # are disabled by the organization"）。那种情况下不要卡死同步：分支已经推上去了，
+            # 给出对比链接让人点一下即可，CI 仍然照跑。
+            if gh pr create --base "$BASE_BRANCH" --head "$SYNC_BRANCH" \
+                 --title "$title" --body-file upstream-sync-report.md; then
+              number=$(gh pr list --head "$SYNC_BRANCH" --state open --json number --jq '.[0].number')
+              echo "新建 PR #$number"
+            else
+              compare="${{ github.server_url }}/${{ github.repository }}/compare/${BASE_BRANCH}...${SYNC_BRANCH}?expand=1"
+              echo "::warning::Actions 无权创建 PR（组织策略禁用了 workflow 写权限），请手动开：$compare"
+              echo "compare=$compare" >> "$GITHUB_OUTPUT"
+              {
+                echo '## 需要手动开 PR'
+                echo
+                echo "组织策略禁止 GitHub Actions 创建 PR，分支 \`$SYNC_BRANCH\` 已经推好，点下面的链接即可："
+                echo
+                echo "$compare"
+                echo
+                echo '要彻底自动化，需要组织管理员在 Settings → Actions → General → Workflow permissions'
+                echo '勾选 "Allow GitHub Actions to create and approve pull requests"。'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
           echo "number=$number" >> "$GITHUB_OUTPUT"
 
