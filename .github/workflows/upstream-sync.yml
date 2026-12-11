@@ -1,0 +1,225 @@
+# 每日同步上游：merge（不 rebase）→ 冲突分级 → 迁移重排 → 自检 → PR → 全量 CI 判定
+#
+# 为什么不用 rebase：上游一天 10~20 个 release，rebase 会反复重放同一批冲突并改写历史。
+# 为什么必须自己判 CI：合得上 ≠ 合并正确（proto 加字段这类改动 git 会自动合并、编译期才暴雷）。
+# backend 的既有失败属于上游技术债（纯 v2.0.167 基线跑全量有 494 条失败），
+# 所以这里只把 rust / pg-redis / go / web 当门禁，backend 结果只做记录。
+name: upstream-sync
+
+on:
+  schedule:
+    # 每天 10:17（Asia/Shanghai）
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: 上游 ref（分支或 tag）
+        required: false
+        default: main
+      dry_run:
+        description: 只做合并演练，不推送、不开 PR
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: https://github.com/dofastted/vm2api.git
+  BASE_BRANCH: dev-kratos
+  SYNC_BRANCH: sync/upstream
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      result: ${{ steps.sync.outputs.code }}
+      branch: ${{ env.SYNC_BRANCH }}
+      dry_run: ${{ inputs.dry_run }}
+    steps:
+      - name: checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BASE_BRANCH }}
+          fetch-depth: 0
+          token: ${{ github.token }}
+
+      - name: setup node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: configure git
+        run: |
+          git config user.name 'kratos-sync-bot'
+          git config user.email 'kratos-sync-bot@users.noreply.github.com'
+
+      - name: fetch upstream
+        run: |
+          git remote add upstream "$UPSTREAM_REPO" 2>/dev/null || git remote set-url upstream "$UPSTREAM_REPO"
+          git fetch --no-tags upstream \
+            '+refs/heads/*:refs/remotes/upstream/*' \
+            '+refs/tags/*:refs/tags/*'
+          echo "upstream refs: $(git ls-remote --heads upstream | wc -l) branches, $(git ls-remote --tags upstream | wc -l) tags"
+
+      - name: merge upstream
+        id: sync
+        env:
+          UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
+          REPORT: ${{ runner.temp }}/upstream-sync-report.md
+        run: |
+          set +e
+          node scripts/sync-upstream.mjs \
+            --upstream-ref "$UPSTREAM_REF" \
+            --base "$BASE_BRANCH" \
+            --branch "$SYNC_BRANCH" \
+            --report "$REPORT"
+          code=$?
+          set -e
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "报告的结论：exit=$code"
+          # 0 已合并 / 10 已最新 / 20 需人工 / 30 自检失败 / 40 环境问题
+          if [ -f "$REPORT" ]; then cp "$REPORT" ./upstream-sync-report.md; fi
+          exit 0
+
+      - name: upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-sync-report
+          path: upstream-sync-report.md
+          if-no-files-found: ignore
+
+      - name: push sync branch
+        if: steps.sync.outputs.code == '0' && inputs.dry_run != true
+        run: |
+          git push --force-with-lease origin "HEAD:refs/heads/$SYNC_BRANCH"
+
+      - name: open or update PR
+        id: pr
+        if: steps.sync.outputs.code == '0' && inputs.dry_run != true
+        env:
+          UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
+        run: |
+          title="sync: 合并上游 ${UPSTREAM_REF}（$(date -u +%Y-%m-%d)）"
+          number=$(gh pr list --head "$SYNC_BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --title "$title" --body-file upstream-sync-report.md
+            echo "更新已有 PR #$number"
+          else
+            gh pr create --base "$BASE_BRANCH" --head "$SYNC_BRANCH" \
+              --title "$title" --body-file upstream-sync-report.md
+            number=$(gh pr list --head "$SYNC_BRANCH" --state open --json number --jq '.[0].number')
+            echo "新建 PR #$number"
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+      - name: dispatch full ci
+        id: ci
+        if: steps.sync.outputs.code == '0' && inputs.dry_run != true
+        run: |
+          gh workflow run ci --ref "$SYNC_BRANCH" -f full=true
+          # 等这次 dispatch 的 run 出现
+          run_id=''
+          for _ in $(seq 1 30); do
+            sleep 10
+            run_id=$(gh run list --workflow ci --branch "$SYNC_BRANCH" --event workflow_dispatch \
+              --limit 1 --json databaseId,status --jq '.[0].databaseId // empty')
+            [ -n "$run_id" ] && break
+          done
+          [ -n "$run_id" ] || { echo '没有等到 CI run'; exit 1; }
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "run=$run_id"
+
+      - name: wait for ci
+        id: verdict
+        if: steps.ci.outputs.run_id != ''
+        run: |
+          run_id='${{ steps.ci.outputs.run_id }}'
+          for _ in $(seq 1 90); do
+            status=$(gh run view "$run_id" --json status --jq .status)
+            [ "$status" = completed ] && break
+            sleep 20
+          done
+          gh run view "$run_id" --json jobs \
+            --jq '.jobs[] | "\(.name)\t\(.conclusion)"' > jobs.tsv
+          cat jobs.tsv
+
+          # 门禁：只判这几个 job；backend 属上游技术债，仅记录
+          failed=''
+          for job in changes rust pg-redis-integration go web; do
+            concl=$(awk -v j="$job" -F'\t' '$1=="j"||$1==j{print $2}' jobs.tsv | head -1)
+            case "$concl" in
+              success) ;;
+              skipped) echo "::warning::job $job 未运行（skipped）" ;;
+              *) failed="$failed $job=$concl" ;;
+            esac
+          done
+          backend=$(awk -F'\t' '$1=="backend"{print $2}' jobs.tsv | head -1)
+          echo "backend=$backend（上游技术债，不作门禁）"
+
+          {
+            echo "## 全量 CI 判定（run \`$run_id\`）"
+            echo
+            echo '| job | 结果 | 是否门禁 |'
+            echo '| --- | --- | --- |'
+            awk -F'\t' '{gate=($1=="rust"||$1=="pg-redis-integration"||$1=="go"||$1=="web"||$1=="changes")?"是":"否（上游技术债/可选）"; print "| " $1 " | " $2 " | " gate " |"}' jobs.tsv
+            echo
+            if [ -n "$failed" ]; then
+              echo "**门禁失败**：${failed# }"
+            else
+              echo '**门禁通过**：可以评审合并。'
+            fi
+          } > verdict.md
+          cat verdict.md >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -n '${{ steps.pr.outputs.number }}' ]; then
+            gh pr comment '${{ steps.pr.outputs.number }}' --body-file verdict.md
+          fi
+
+          if [ -n "$failed" ]; then
+            echo "::error::门禁失败：${failed# }"
+            exit 1
+          fi
+
+      - name: report blocked state
+        if: steps.sync.outputs.code == '20' || steps.sync.outputs.code == '30' || steps.sync.outputs.code == '40'
+        env:
+          CODE: ${{ steps.sync.outputs.code }}
+          UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
+        run: |
+          case "$CODE" in
+            20) heading='上游同步被冲突挡住' ;;
+            30) heading='上游同步自检失败' ;;
+            *)  heading='上游同步运行环境异常' ;;
+          esac
+          number=$(gh issue list --state open --search "上游同步需要人工处理 in:title" \
+            --json number --jq '.[0].number // empty')
+          body="$(cat upstream-sync-report.md 2>/dev/null || echo '（无报告）')
+
+---
+
+由 \`.github/workflows/upstream-sync.yml\` 自动生成（exit=$CODE，upstream=$UPSTREAM_REF）。"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+            echo "已补充到 issue #$number"
+          else
+            gh issue create --title "上游同步需要人工处理（${heading}）" --body "$body"
+          fi
+          echo "::error::${heading}，详见 issue"
+          exit 1
+
+      - name: up to date
+        if: steps.sync.outputs.code == '10'
+        run: echo '上游没有新提交，本次无事可做。'
