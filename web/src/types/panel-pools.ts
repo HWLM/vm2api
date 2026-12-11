@@ -14,6 +14,7 @@ export type RestrictReason =
 export type UnavailableReason =
   | 'disabled'
   | 'permanent_ban'
+  | 'ban_suspected'
   | 'auth_dead'
   | 'offline'
   | 'proxy_not_ready'
@@ -64,6 +65,8 @@ export type SystemPromptMode =
   | 'inherit_global'
 
 export type SystemPromptPreset = 'official_full' | 'official'
+
+export type PromptMaskMode = 'inherit' | 'on' | 'off'
 
 export type ClientSystemPolicy =
   'prepend_pool' | 'append_pool' | 'replace_client'
@@ -122,6 +125,8 @@ export type SchedulerPoolMember = {
   cooldown_until_ms?: number | null
   cooldown_reason?: string | null
   sink_seq?: number
+  prompt_mask_override?: PromptMaskMode | null
+  slot_prompt_mask_override?: PromptMaskMode | null
 }
 
 export type SchedulerPoolMemberInput = {
@@ -131,6 +136,7 @@ export type SchedulerPoolMemberInput = {
   member_role: MemberRole
   weight_tier_override: number | null
   sub_weight_override: number | null
+  prompt_mask_override?: PromptMaskMode | null
   member_order: number
 }
 
@@ -195,6 +201,8 @@ export type SchedulerPool = {
   client_system_policy: ClientSystemPolicy
   jev_profile: JevProfile
   required_runtime_capabilities?: string[]
+  allowed_models?: string[]
+  prompt_mask_mode?: PromptMaskMode
   config_version?: number
   created_at?: string
   updated_at?: string
@@ -244,6 +252,8 @@ export type SchedulerPoolDraft = {
   client_system_policy: ClientSystemPolicy
   jev_profile: JevProfile
   required_runtime_capabilities?: string[]
+  allowed_models: string[]
+  prompt_mask_mode: PromptMaskMode
 }
 
 export type SchedulerExplainRequest = {

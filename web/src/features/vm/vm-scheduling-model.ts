@@ -6,7 +6,8 @@ import { DAILY_SESSION_LIMIT_MAX } from '@/features/settings/quota-values'
 
 export type Knob<T> = { own: boolean; value: T }
 export type QuotaKey = keyof VmQuotaView
-export type QuotaFieldKind = 'ratio' | 'bool' | 'int' | 'seconds' | 'seat_policy'
+export type QuotaFieldKind =
+  'ratio' | 'bool' | 'int' | 'seconds' | 'seat_policy'
 export type DayPreset = 'all' | 'weekday' | 'weekend' | 'custom'
 
 export const DEFAULT_SLOT_WEIGHT = 10

@@ -4,9 +4,9 @@ name: ci
 
 on:
   push:
-    branches: [dev]
+    branches: [dev, dev-kratos]
   pull_request:
-    branches: [dev, main]
+    branches: [dev, main, dev-kratos]
   workflow_dispatch:
     inputs:
       full:
