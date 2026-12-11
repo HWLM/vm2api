@@ -74,6 +74,7 @@ fn pool_with(node: BackendNodeConfig) -> PoolConfig {
             member_role: MemberRole::Active,
             weight_tier_override: None,
             sub_weight_override: None,
+            prompt_mask_override: None,
             member_order: 0,
         }],
         ..Default::default()
@@ -525,6 +526,7 @@ async fn three_main_pools_two_state_live_summary_and_codex_manual_clock_recovery
         member_role: MemberRole::Active,
         weight_tier_override: None,
         sub_weight_override: None,
+        prompt_mask_override: None,
         member_order: ord,
     };
 
@@ -604,6 +606,7 @@ async fn three_main_pools_two_state_live_summary_and_codex_manual_clock_recovery
         ],
         sticky_reset_watermarks: vec![],
         daily_session_creations: vec![],
+        ..Default::default()
     });
 
     let live = eng.live_snapshot();
@@ -783,6 +786,7 @@ async fn anthropic_native_gates_quota_override_fable_weekly_split_large_cold_all
                         member_role: MemberRole::Active,
                         weight_tier_override: None,
                         sub_weight_override: None,
+                        prompt_mask_override: None,
                         member_order: 1,
                     },
                     PoolMemberConfig {
@@ -793,6 +797,7 @@ async fn anthropic_native_gates_quota_override_fable_weekly_split_large_cold_all
                         member_role: MemberRole::Active,
                         weight_tier_override: None,
                         sub_weight_override: None,
+                        prompt_mask_override: None,
                         member_order: 2,
                     },
                 ],
@@ -806,6 +811,7 @@ async fn anthropic_native_gates_quota_override_fable_weekly_split_large_cold_all
         initial_telemetry: vec![],
         sticky_reset_watermarks: vec![],
         daily_session_creations: vec![],
+        ..Default::default()
     });
 
     let ant_req = |rid: &str, model: &str, sid: &str| {
@@ -876,6 +882,7 @@ async fn anthropic_native_gates_quota_override_fable_weekly_split_large_cold_all
             quota_headers: None,
             cooldown_scope: None,
             exit_id: None,
+            ..Default::default()
         });
     }
 
@@ -898,6 +905,7 @@ async fn anthropic_native_gates_quota_override_fable_weekly_split_large_cold_all
         quota_headers: None,
         cooldown_scope: None,
         exit_id: None,
+        ..Default::default()
     });
 
     // 2. Fable Max gate + model_allowlist prefix safety (claude-fable-5 allows dated suffix, rejects claude-fable-5-1!)
@@ -921,6 +929,7 @@ async fn anthropic_native_gates_quota_override_fable_weekly_split_large_cold_all
         quota_headers: None,
         cooldown_scope: None,
         exit_id: None,
+        ..Default::default()
     });
 
     let mut r_fable_51 = ant_req("fab51", "claude-fable-5-1", "s_fab51");
@@ -970,6 +979,7 @@ async fn anthropic_native_gates_quota_override_fable_weekly_split_large_cold_all
         quota_headers: None,
         cooldown_scope: None,
         exit_id: None,
+        ..Default::default()
     });
 
     // 4. exhaustion_guard (0.85 new_session + continuing exempt) + large_cold + quota_override (0.90 hard stop)
@@ -1008,6 +1018,7 @@ async fn anthropic_native_gates_quota_override_fable_weekly_split_large_cold_all
         quota_headers: None,
         cooldown_scope: None,
         exit_id: None,
+        ..Default::default()
     });
 
     let mut r_large_cold = r_cont_ok.clone();
@@ -1096,6 +1107,7 @@ async fn gemini_native_model_group_quotas_cooldowns_3p_bypass_and_no_probe_one()
                         member_role: MemberRole::Active,
                         weight_tier_override: None,
                         sub_weight_override: None,
+                        prompt_mask_override: None,
                         member_order: 1,
                     },
                     PoolMemberConfig {
@@ -1106,6 +1118,7 @@ async fn gemini_native_model_group_quotas_cooldowns_3p_bypass_and_no_probe_one()
                         member_role: MemberRole::Active,
                         weight_tier_override: None,
                         sub_weight_override: None,
+                        prompt_mask_override: None,
                         member_order: 2,
                     },
                 ],
@@ -1123,6 +1136,7 @@ async fn gemini_native_model_group_quotas_cooldowns_3p_bypass_and_no_probe_one()
         }],
         sticky_reset_watermarks: vec![],
         daily_session_creations: vec![],
+        ..Default::default()
     });
 
     let gem_req = |rid: &str, model: &str, group: &str, bypass: bool, excl: Vec<&str>| {
@@ -1170,6 +1184,7 @@ async fn gemini_native_model_group_quotas_cooldowns_3p_bypass_and_no_probe_one()
         quota_headers: None,
         cooldown_scope: None,
         exit_id: None,
+        ..Default::default()
     });
 
     // 2. Sibling gemini-flash AND 3P bypass_model_group_quota stay on Tier-9 g1!
@@ -1197,6 +1212,7 @@ async fn gemini_native_model_group_quotas_cooldowns_3p_bypass_and_no_probe_one()
         quota_headers: None,
         cooldown_scope: None,
         exit_id: None,
+        ..Default::default()
     });
 
     let r_3p = eng
@@ -1223,6 +1239,7 @@ async fn gemini_native_model_group_quotas_cooldowns_3p_bypass_and_no_probe_one()
         quota_headers: None,
         cooldown_scope: None,
         exit_id: None,
+        ..Default::default()
     });
 
     // 3. When only exhausted g1 remains -> PoolExhausted with dynamic retry_after_sec == 30 (NO probeOne!)
@@ -1271,6 +1288,7 @@ async fn gemini_native_model_group_quotas_cooldowns_3p_bypass_and_no_probe_one()
         quota_headers: None,
         cooldown_scope: None,
         exit_id: None,
+        ..Default::default()
     });
     // gemini-pro on g1 must NOT probeOne (returns PoolExhausted with 90s), while gemini-flash STILL runs on g1!
     match eng
@@ -1359,6 +1377,7 @@ async fn anthropic_draining_band_soft_sinks_new_sessions_blocks_new_past_limit_a
                         member_role: MemberRole::Active,
                         weight_tier_override: None,
                         sub_weight_override: None,
+                        prompt_mask_override: None,
                         member_order: 1,
                     },
                     PoolMemberConfig {
@@ -1369,6 +1388,7 @@ async fn anthropic_draining_band_soft_sinks_new_sessions_blocks_new_past_limit_a
                         member_role: MemberRole::Active,
                         weight_tier_override: None,
                         sub_weight_override: None,
+                        prompt_mask_override: None,
                         member_order: 2,
                     },
                 ],
@@ -1382,6 +1402,7 @@ async fn anthropic_draining_band_soft_sinks_new_sessions_blocks_new_past_limit_a
         initial_telemetry: vec![],
         sticky_reset_watermarks: vec![],
         daily_session_creations: vec![],
+        ..Default::default()
     });
 
     let mk_req = |rid: &str, sid: &str, exclude: Vec<&str>| AcquireRequest {
@@ -1438,6 +1459,7 @@ async fn anthropic_draining_band_soft_sinks_new_sessions_blocks_new_past_limit_a
             quota_headers: None,
             cooldown_scope: None,
             exit_id: None,
+            ..Default::default()
         });
     };
 
@@ -1633,6 +1655,7 @@ async fn web_quota_config_and_slot_override_replace_hardcoded_85_and_90_threshol
         member_role: MemberRole::Active,
         weight_tier_override: None,
         sub_weight_override: None,
+        prompt_mask_override: None,
         member_order: ord,
     };
 
@@ -1743,6 +1766,7 @@ async fn web_quota_config_and_slot_override_replace_hardcoded_85_and_90_threshol
         ],
         sticky_reset_watermarks: vec![],
         daily_session_creations: vec![],
+        ..Default::default()
     });
 
     let mk_pool_req = |rid: &str, pool_id: &str, model: &str, fam: ModelFamily, sid: &str| {
@@ -1798,6 +1822,7 @@ async fn web_quota_config_and_slot_override_replace_hardcoded_85_and_90_threshol
         quota_headers: None,
         cooldown_scope: None,
         exit_id: None,
+        ..Default::default()
     });
 
     // 2. Codex at 91% 7d with codex_quota=100% stays unrestricted (including lock-free fast path).
@@ -1831,6 +1856,7 @@ async fn web_quota_config_and_slot_override_replace_hardcoded_85_and_90_threshol
         quota_headers: None,
         cooldown_scope: None,
         exit_id: None,
+        ..Default::default()
     });
 
     // 3. Crossing configured draining band (95% >= 100%-5%) soft-sinks p_t10 with sub_bucket=1,
@@ -1876,6 +1902,7 @@ async fn web_quota_config_and_slot_override_replace_hardcoded_85_and_90_threshol
         quota_headers: None,
         cooldown_scope: None,
         exit_id: None,
+        ..Default::default()
     });
     let live_after_91 = eng.live_snapshot();
     let m_node_91 = live_after_91
@@ -1917,9 +1944,11 @@ async fn web_quota_config_and_slot_override_replace_hardcoded_85_and_90_threshol
             quota_util_5h_pct: None,
             quota_util_7d_pct: Some(95.0),
             resets_at_ms: None,
+            ..Default::default()
         }),
         cooldown_scope: None,
         exit_id: None,
+        ..Default::default()
     });
     let live_after_95 = eng.live_snapshot();
     let m_node_95 = live_after_95
@@ -1971,6 +2000,7 @@ async fn web_quota_config_and_slot_override_replace_hardcoded_85_and_90_threshol
         quota_headers: None,
         cooldown_scope: None,
         exit_id: None,
+        ..Default::default()
     });
     let p10_live = eng
         .live_snapshot()
@@ -2072,6 +2102,7 @@ async fn per_slot_concurrency_and_rpm_exceed_tier_defaults_without_clamping() {
                     member_role: MemberRole::Active,
                     weight_tier_override: None,
                     sub_weight_override: None,
+                    prompt_mask_override: None,
                     member_order: 1,
                 }],
                 ..Default::default()
@@ -2090,6 +2121,7 @@ async fn per_slot_concurrency_and_rpm_exceed_tier_defaults_without_clamping() {
         initial_telemetry: vec![],
         sticky_reset_watermarks: vec![],
         daily_session_creations: vec![],
+        ..Default::default()
     });
 
     let mk_req = |rid: &str, sid: &str| AcquireRequest {
@@ -2158,6 +2190,7 @@ async fn per_slot_concurrency_and_rpm_exceed_tier_defaults_without_clamping() {
             quota_headers: None,
             cooldown_scope: None,
             exit_id: None,
+            ..Default::default()
         });
     }
 
@@ -2193,6 +2226,7 @@ async fn per_slot_concurrency_and_rpm_exceed_tier_defaults_without_clamping() {
             quota_headers: None,
             cooldown_scope: None,
             exit_id: None,
+            ..Default::default()
         });
     }
 }
@@ -2288,4 +2322,159 @@ fn codex_vm_honors_per_node_quota_override_limits_and_block_flags() {
         filter_members(&snap, &pool, &req, &nodes, 1_000_000);
     assert_eq!(admitted_relaxed.len(), 1);
     assert!(excluded_relaxed.is_empty());
+}
+
+#[tokio::test]
+async fn anthropic_exhaustion_guard_applies_even_when_block_on_5h_and_7d_are_disabled() {
+    use scheduler_core::{EngineOptions, SchedulerEngine};
+    use scheduler_proto::*;
+    let eng = SchedulerEngine::new(EngineOptions::default());
+    let mut policy = AnthropicQuotaPolicy::default();
+    policy.quota.block_on_5h = false;
+    policy.quota.block_on_7d = false;
+    policy.quota.exhaustion_guard = true;
+    policy.quota.exhaustion_guard_new_session = 0.85;
+    policy.quota.exhaustion_guard_stop = 0.95;
+
+    let vm = BackendNodeConfig {
+        node_key: CompactString::const_new("claude_vm:eg1"),
+        node_type: NodeType::ClaudeVm,
+        node_id: CompactString::const_new("eg1"),
+        provider: Provider::Anthropic,
+        protocol: Some(CompactString::const_new("anthropic")),
+        owner_id: None,
+        plan_tier: Some(CompactString::const_new("max")),
+        weight_tier_mode: WeightTierMode::Manual,
+        weight_tier: 5,
+        auto_weight_tier: None,
+        sub_weight: 10,
+        supported_models: vec![],
+        capacity: NodeCapacityConfig {
+            max_concurrency: 4,
+            max_sessions: 4,
+            max_primary_sessions: None,
+            max_subagents_per_session: None,
+            max_rpm: None,
+        },
+        enabled: true,
+        temp_unschedulable_until_ms: None,
+        temp_unschedulable_reason: None,
+        quota_override: None,
+        model_allowlist: vec![],
+        active_hours_window: None,
+        account_session_key: None,
+    };
+    let pool = PoolConfig {
+        id: CompactString::const_new("p_eg"),
+        provider_scope: ProviderScope::Anthropic,
+        queue_wait_ms: 0,
+        members: vec![PoolMemberConfig {
+            node_key: vm.node_key.clone(),
+            node_type: NodeType::ClaudeVm,
+            node_id: vm.node_id.clone(),
+            enabled: true,
+            member_role: MemberRole::Active,
+            weight_tier_override: None,
+            sub_weight_override: None,
+            prompt_mask_override: None,
+            member_order: 1,
+        }],
+        ..Default::default()
+    };
+    eng.bootstrap(BootstrapRequest {
+        controller_epoch: CompactString::const_new("ep_eg"),
+        role: Role::Leader,
+        config_version: Some(1),
+        config_snapshot: ConfigSnapshot {
+            config_version: 1,
+            pools: vec![pool],
+            nodes: vec![vm],
+            codex_quota: CodexQuotaPolicy::default(),
+            anthropic_quota: Some(policy),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+
+    let mk_req = |rid: &str, sid: &str, continuing: bool| AcquireRequest {
+        request_id: CompactString::from(rid),
+        attempt_no: 1,
+        controller_epoch: CompactString::const_new("e1"),
+        min_config_version: 1,
+        origin_pool_id: CompactString::const_new("p_eg"),
+        jev_downgrade_pool_id: None,
+        api_key_scope: ApiKeyScope {
+            api_key_id: CompactString::const_new("k1"),
+            pool_binding_mode: PoolBindingMode::LegacyScope,
+            ..Default::default()
+        },
+        model: CompactString::const_new("claude-sonnet-4-6"),
+        model_family: ModelFamily::Claude,
+        protocol: CompactString::const_new("anthropic"),
+        machine_id: None,
+        session_id: CompactString::from(sid),
+        legacy_session_id: None,
+        session_id_source: Some(CompactString::const_new("metadata")),
+        parent_session_id: None,
+        is_ephemeral_probe: false,
+        no_queue: true,
+        is_admin_diagnostic: false,
+        pin_node_key: None,
+        exclude_nodes: vec![],
+        keep_pin_on_model_gate: false,
+        model_gated_node_keys: vec![],
+        skip_session_gate: false,
+        session_affinity_first: true,
+        continuing_node_keys: if continuing {
+            vec![CompactString::const_new("claude_vm:eg1")]
+        } else {
+            vec![]
+        },
+        quota_group: None,
+        is_large_cold: false,
+        estimated_uncached_tokens: None,
+        is_fable_model: false,
+        model_group: None,
+        bypass_model_group_quota: false,
+    };
+
+    // 87% 7d >= 85% exhaustion_guard_new_session: new sessions blocked, continuing session allowed
+    eng.update_telemetry(TelemetryBatchRequest {
+        source: TelemetrySource::Full,
+        nodes: vec![NodeTelemetryUpdate {
+            node_key: CompactString::const_new("claude_vm:eg1"),
+            quota_util_5h_pct: Some(10.0),
+            quota_util_7d_pct: Some(87.0),
+            ..Default::default()
+        }],
+    });
+    assert!(
+        eng.acquire(mk_req("r_new", "s_new", false)).await.is_err(),
+        "exhaustion_guard_new_session must block new sessions even when block_on_7d=false"
+    );
+    let cont = eng
+        .acquire(mk_req("r_cont", "s_cont", true))
+        .await
+        .expect("continuing session remains allowed below stop_line");
+    eng.release(ReleaseRequest {
+        lease_id: cont.lease_id,
+        outcome: ReleaseOutcome::Ok,
+        http_status: Some(200),
+        ..Default::default()
+    });
+
+    // 96% 5h >= 95% exhaustion_guard_stop: even continuing sessions are stopped
+    eng.update_telemetry(TelemetryBatchRequest {
+        source: TelemetrySource::Full,
+        nodes: vec![NodeTelemetryUpdate {
+            node_key: CompactString::const_new("claude_vm:eg1"),
+            quota_util_5h_pct: Some(96.0),
+            quota_util_7d_pct: Some(10.0),
+            ..Default::default()
+        }],
+    });
+    assert!(
+        eng.acquire(mk_req("r_stop", "s_cont", true)).await.is_err(),
+        "exhaustion_guard_stop must block all requests even when block_on_5h=false"
+    );
 }
