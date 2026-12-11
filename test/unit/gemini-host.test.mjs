@@ -520,6 +520,8 @@ test('only explicit platform SOCKS5 environments are created and credentials sta
     main_pool: 'google',
     status: 'unverified',
     google_account_status: 'unavailable',
+    health_mode: null,
+    health_verdict: null,
     auth_method: 'oauth',
     schedulable: true,
     availability_state: 'unavailable',
@@ -539,6 +541,7 @@ test('only explicit platform SOCKS5 environments are created and credentials sta
     updated_at: null,
     runtime_ready: false,
     models: [],
+    model_cooldowns: [],
     last_business_success: null,
     quota_status: {
       state: 'unknown',
