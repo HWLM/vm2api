@@ -56,6 +56,7 @@ fn member(key: &str, id: &str) -> PoolMemberConfig {
         member_role: MemberRole::Active,
         weight_tier_override: None,
         sub_weight_override: None,
+        prompt_mask_override: None,
         member_order: 1,
     }
 }
@@ -116,6 +117,11 @@ fn release_ok(eng: &SchedulerEngine, lid: &str) {
         quota_headers: None,
         cooldown_scope: None,
         exit_id: None,
+        wording_only_ban: false,
+        upstream_reason: None,
+        action_url: None,
+        html_or_edge_403: false,
+        quota_exhausted_confirmed: None,
     });
 }
 
@@ -174,6 +180,7 @@ fn boot_with_options(
         initial_telemetry: vec![],
         sticky_reset_watermarks: vec![],
         daily_session_creations: vec![],
+        credential_health_states: vec![],
     });
     eng
 }
@@ -213,6 +220,7 @@ fn boot_nodes(
         initial_telemetry: vec![],
         sticky_reset_watermarks: vec![],
         daily_session_creations: vec![],
+        credential_health_states: vec![],
     });
     eng
 }

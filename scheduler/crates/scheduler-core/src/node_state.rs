@@ -1342,7 +1342,7 @@ mod tests {
 
         // 不存在的 session：返回 false，且不新建。
         assert!(!st.refresh_held_seat_ttl(&other, 2_000, 900));
-        assert!(st.held_seats.get(&other).is_none());
+        assert!(!st.held_seats.contains_key(&other));
         assert_eq!(st.held_seats.len(), 1);
 
         // hold_ttl_ms == 0：直接返回 false，不改已有值。
