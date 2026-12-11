@@ -41,8 +41,8 @@ use scheduler_proto::{
     MainPoolKind, MainPoolLiveSummary, MemberRole, ModelFamily, NodeKey, NodePenaltyDto, NodeType,
     PersistedCredentialHealthDto, PoolAvailabilityState, PoolConfig, PoolId, PoolMemberConfig,
     Provider, ReleaseOutcome, ReleaseRequest, ReleaseResponse, RequestId, Role, ScheduleError,
-    SchedulerEvent, SchedulerEventKind, ScopedMachineKey, ScopedSessionKey, SelectedNodeInfo,
-    SeatFullPolicy, SessionOverflowPolicy, StickyBindingDto, StickyDeleteKeyDto,
+    SchedulerEvent, SchedulerEventKind, ScopedMachineKey, ScopedSessionKey, SeatFullPolicy,
+    SelectedNodeInfo, SessionOverflowPolicy, StickyBindingDto, StickyDeleteKeyDto,
     StickyDeleteResponse, StickyListResponse, StickyQuery, StickyResetWatermarkDto,
     StickyScopeKind, SwitchRequest, TelemetryBatchRequest, TelemetryBatchResponse, TelemetrySource,
     UnrestRequest, UnrestResponse,
@@ -1348,7 +1348,9 @@ impl SchedulerEngine {
                                 // 0 = 现有行为：回落旧空闲窗口（与 commit/release、池级 0 一致）。
                                 snap_cur
                                     .get_pool(&binding.pool_id)
-                                    .map(|p| p.unbound_idle_first_window_seconds.saturating_mul(1000))
+                                    .map(|p| {
+                                        p.unbound_idle_first_window_seconds.saturating_mul(1000)
+                                    })
                                     .unwrap_or(0)
                             }
                         })
@@ -1576,7 +1578,9 @@ impl SchedulerEngine {
                                 // 0 = 现有行为：回落旧空闲窗口（与 commit/release、池级 0 一致）。
                                 snap_cur
                                     .get_pool(&binding.pool_id)
-                                    .map(|p| p.unbound_idle_first_window_seconds.saturating_mul(1000))
+                                    .map(|p| {
+                                        p.unbound_idle_first_window_seconds.saturating_mul(1000)
+                                    })
                                     .unwrap_or(0)
                             }
                         })
@@ -4508,7 +4512,10 @@ impl SchedulerEngine {
                 let hold_ttl_ms = snap
                     .get_node(&node_key)
                     .and_then(node_idle_unbind_seconds)
-                    .or_else(|| snap.get_pool(&pool_id).map(|p| p.session_idle_unbind_seconds))
+                    .or_else(|| {
+                        snap.get_pool(&pool_id)
+                            .map(|p| p.session_idle_unbind_seconds)
+                    })
                     .filter(|&s| s > 0)
                     .map(|s| s.saturating_mul(1000))
                     .unwrap_or(0);

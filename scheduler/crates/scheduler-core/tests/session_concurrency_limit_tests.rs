@@ -3,7 +3,7 @@
 //! release_ok / reap_expired + ManualClock 推进时间）。
 
 use compact_str::CompactString;
-use scheduler_core::{clock::ManualClock, EngineOptions, SchedulerEngine};
+use scheduler_core::{EngineOptions, SchedulerEngine, clock::ManualClock};
 use scheduler_proto::*;
 use std::sync::Arc;
 
@@ -153,7 +153,10 @@ fn boot_with_options(
     pool: PoolConfig,
 ) -> Arc<SchedulerEngine> {
     let eng = Arc::new(SchedulerEngine::with_clock(
-        EngineOptions { lease_ttl_ms, ..Default::default() },
+        EngineOptions {
+            lease_ttl_ms,
+            ..Default::default()
+        },
         clock,
     ));
     eng.bootstrap(BootstrapRequest {
@@ -183,9 +186,16 @@ async fn seat_then_idle(eng: &SchedulerEngine, sid: &str) {
 }
 
 /// 多节点 boot：per-VM 覆盖测试需要同一池里有多个 VM。
-fn boot_nodes(clock: Arc<ManualClock>, pool: PoolConfig, nodes: Vec<BackendNodeConfig>) -> Arc<SchedulerEngine> {
+fn boot_nodes(
+    clock: Arc<ManualClock>,
+    pool: PoolConfig,
+    nodes: Vec<BackendNodeConfig>,
+) -> Arc<SchedulerEngine> {
     let eng = Arc::new(SchedulerEngine::with_clock(
-        EngineOptions { lease_ttl_ms: 10_000_000, ..Default::default() },
+        EngineOptions {
+            lease_ttl_ms: 10_000_000,
+            ..Default::default()
+        },
         clock,
     ));
     eng.bootstrap(BootstrapRequest {
@@ -217,7 +227,10 @@ async fn strict_hold_does_not_evict_idle_seat_when_full() {
 
     // strict_hold：不踢空闲占座，新 session 拿不到号（queue_wait_ms=0 → 立即失败）。
     let r2 = eng.acquire(req("r2", "s2")).await;
-    assert!(r2.is_err(), "strict_hold 满座时不得挤出空闲占座，应失败/排队");
+    assert!(
+        r2.is_err(),
+        "strict_hold 满座时不得挤出空闲占座，应失败/排队"
+    );
 }
 
 #[tokio::test]
@@ -267,7 +280,10 @@ async fn active_session_is_not_unbound_during_long_stream() {
     eng.reap_expired();
 
     // s1 仍占席（active），strict_hold 下 s2 拿不到号。
-    assert!(eng.acquire(req("r2", "s2")).await.is_err(), "active 会话不得被空闲解绑");
+    assert!(
+        eng.acquire(req("r2", "s2")).await.is_err(),
+        "active 会话不得被空闲解绑"
+    );
 
     release_ok(&eng, &r1.lease_id);
 }
@@ -278,7 +294,11 @@ async fn heartbeat_extends_held_seat_ttl_beyond_commit_when_lease_times_out() {
     // 长流式心跳中断 → 租约按超时释放（Timeout 路径不重写 held_seat），
     // held_seat 剩余 TTL 应「从最后一次心跳起算」而非「从 commit 起算」。
     let clock = Arc::new(ManualClock::new(1_000_000));
-    let eng = boot_with_options(clock.clone(), 30_000, pool_with(SeatFullPolicy::StrictHold, 900));
+    let eng = boot_with_options(
+        clock.clone(),
+        30_000,
+        pool_with(SeatFullPolicy::StrictHold, 900),
+    );
 
     // s1 进入长流式：acquire + commit，commit 写 held_seat（held_until = commit + 900s = 1_900_000）。
     let r1 = eng.acquire(req("r1", "s1")).await.unwrap();
@@ -349,7 +369,10 @@ async fn seat_full_policy_node_override_strict_hold_only_on_that_node() {
     // 新 session：池级 lru_evict 会挤空闲占座；但 a 被 strict_hold 覆盖不挤，
     // 只能落在 lru_evict 的 b。
     let r3 = eng.acquire(req("r3", "s3")).await;
-    assert!(r3.is_ok(), "lru_evict 节点应挤出一个空闲占座让新 session 进来");
+    assert!(
+        r3.is_ok(),
+        "lru_evict 节点应挤出一个空闲占座让新 session 进来"
+    );
     assert_eq!(
         r3.unwrap().selected_node.node_key,
         "claude_vm:b",
@@ -396,7 +419,10 @@ async fn seat_full_policy_node_override_lru_evict_under_pool_strict_hold() {
     // 新 session：池级 strict_hold 跳过 Pass 2，但节点 a 被 lru_evict 覆盖可被挤出；
     // 继承 strict_hold 的 b 不得被挤出。
     let r3 = eng.acquire(req("r3", "s3")).await;
-    assert!(r3.is_ok(), "lru_evict 覆盖的节点 a 应被挤出让新 session 进来");
+    assert!(
+        r3.is_ok(),
+        "lru_evict 覆盖的节点 a 应被挤出让新 session 进来"
+    );
     assert_eq!(
         r3.unwrap().selected_node.node_key,
         "claude_vm:a",
@@ -508,5 +534,3 @@ async fn strict_hold_blocks_sequential_sessions_beyond_capacity() {
         "strict_hold 下只有 2 个 session 应被放行，其余被空闲占座挡住"
     );
 }
-
-

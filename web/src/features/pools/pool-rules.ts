@@ -193,7 +193,8 @@ export const SESSION_OVERFLOW_POLICY_LABELS: Record<
 
 export const SEAT_FULL_POLICY_LABELS: Record<SeatFullPolicy, string> = {
   lru_evict: '优先保可用（lru_evict · 默认，同层全满时提前挤出最久空闲占座）',
-  strict_hold: '严格守上限（strict_hold · 满座时排队或返回 503，绝不提前踢已有会话）',
+  strict_hold:
+    '严格守上限（strict_hold · 满座时排队或返回 503，绝不提前踢已有会话）',
 }
 
 export const JEV_PROFILE_LABELS: Record<JevProfile, string> = {

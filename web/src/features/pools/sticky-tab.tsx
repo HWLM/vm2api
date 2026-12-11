@@ -389,13 +389,15 @@ export function PoolStickyTab({
           </h3>
           <p className='text-xs text-muted-foreground'>
             与每台实例的主会话上限（max_primary_sessions，在「设置 → 账号池 →
-            并发位容量」或单 VM 调度中设置）配合使用。空闲解绑按上一轮响应完成后起算，解绑后释放并发席位与粘性绑定，但不会退还每日新会话额度。
+            并发位容量」或单 VM
+            调度中设置）配合使用。空闲解绑按上一轮响应完成后起算，解绑后释放并发席位与粘性绑定，但不会退还每日新会话额度。
           </p>
         </div>
         <div className='grid gap-4 md:grid-cols-2'>
           <div className='space-y-1.5'>
             <Label htmlFor='pool-session-idle-unbind' className='text-xs'>
-              空闲解绑秒数 session_idle_unbind_seconds（0–86400，0=保持现有行为，建议
+              空闲解绑秒数
+              session_idle_unbind_seconds（0–86400，0=保持现有行为，建议
               600–900）
             </Label>
             <div className='flex flex-wrap items-center gap-2'>
