@@ -33,19 +33,19 @@ use scheduler_proto::{
     AcquireRequest, AcquireResponse, AffinityWhy, BackendNodeConfig, BootstrapRequest,
     BootstrapResponse, CommitRequest, CommitResponse, ConfigSnapshot, ConfigSyncRequest,
     ConfigSyncResponse, CredentialHealthMode, DecisionExplain, DrainRequest, DrainResponse,
-    ErrorClass, ExcludeReason, ExplainResponse, FailureReport, HealthBreakerResetRequest,
-    HealthBreakerResetResponse, HealthCredentialReplacedRequest, HealthCredentialReplacedResponse,
-    HealthObserveRequest, HealthObserveResponse, HealthResponse, HealthShadowReportResponse,
-    HeartbeatRequest, HeartbeatResponse, IntraTierStrategy, LeaseId, LiveModelCooldownEntry,
-    LiveNodeSnapshot, LivePoolRankEntry, LivePoolSnapshot, LiveSessionEntry, LiveSnapshotResponse,
-    MainPoolKind, MainPoolLiveSummary, MemberRole, ModelFamily, NodeKey, NodePenaltyDto, NodeType,
-    PersistedCredentialHealthDto, PoolAvailabilityState, PoolConfig, PoolId, PoolMemberConfig,
-    Provider, ReleaseOutcome, ReleaseRequest, ReleaseResponse, RequestId, Role, ScheduleError,
-    SchedulerEvent, SchedulerEventKind, ScopedMachineKey, ScopedSessionKey, SeatFullPolicy,
-    SelectedNodeInfo, SessionOverflowPolicy, StickyBindingDto, StickyDeleteKeyDto,
-    StickyDeleteResponse, StickyListResponse, StickyQuery, StickyResetWatermarkDto,
-    StickyScopeKind, SwitchRequest, TelemetryBatchRequest, TelemetryBatchResponse, TelemetrySource,
-    UnrestRequest, UnrestResponse,
+    ErrorClass, ExcludeReason, ExcludedEntry, ExplainResponse, FailureReport,
+    HealthBreakerResetRequest, HealthBreakerResetResponse, HealthCredentialReplacedRequest,
+    HealthCredentialReplacedResponse, HealthObserveRequest, HealthObserveResponse, HealthResponse,
+    HealthShadowReportResponse, HeartbeatRequest, HeartbeatResponse, IntraTierStrategy, LeaseId,
+    LiveModelCooldownEntry, LiveNodeSnapshot, LivePoolRankEntry, LivePoolSnapshot,
+    LiveSessionEntry, LiveSnapshotResponse, MainPoolKind, MainPoolLiveSummary, MemberRole,
+    ModelFamily, NodeKey, NodePenaltyDto, NodeType, PersistedCredentialHealthDto,
+    PoolAvailabilityState, PoolConfig, PoolId, PoolMemberConfig, Provider, ReleaseOutcome,
+    ReleaseRequest, ReleaseResponse, RequestId, Role, ScheduleError, SchedulerEvent,
+    SchedulerEventKind, ScopedMachineKey, ScopedSessionKey, SeatFullPolicy, SelectedNodeInfo,
+    SessionOverflowPolicy, StickyBindingDto, StickyDeleteKeyDto, StickyDeleteResponse,
+    StickyListResponse, StickyQuery, StickyResetWatermarkDto, StickyScopeKind, SwitchRequest,
+    TelemetryBatchRequest, TelemetryBatchResponse, TelemetrySource, UnrestRequest, UnrestResponse,
 };
 use smallvec::SmallVec;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -283,6 +283,17 @@ impl TopologyOverlayState {
 
 type SnapshotEvictions = (SmallVec<[NodeKey; 8]>, SmallVec<[(PoolId, NodeKey); 8]>);
 
+fn user_action_unschedulable_reason(action: credential_health::UserAction) -> &'static str {
+    match action {
+        credential_health::UserAction::Reauth => "reauth_required",
+        credential_health::UserAction::VerifyAccount => "verification_required",
+        credential_health::UserAction::ChangeLocation => "location_unsupported",
+        credential_health::UserAction::ChangeClient => "client_unsupported",
+        credential_health::UserAction::CheckEligibility => "account_ineligible",
+        credential_health::UserAction::NewCredential => "auth_dead",
+    }
+}
+
 fn compute_snapshot_evictions(
     cur: &IndexedSnapshot,
     indexed: &IndexedSnapshot,
@@ -458,18 +469,72 @@ impl SchedulerEngine {
             .unwrap_or(CredentialHealthMode::Off)
     }
 
+    fn apply_credential_lock(&self, node_key: &str, reason: &'static str) {
+        if let Some(rt) = self.nodes.get(node_key) {
+            let mut st = rt.inner.lock();
+            st.schedulable = false;
+            st.dataplane_locked_unschedulable = true;
+            st.unschedulable_reason = Some(CompactString::const_new(reason));
+            st.sync_fast(&rt.fast);
+        }
+    }
+
+    fn apply_health_verdict_to_node(
+        &self,
+        node_key: &str,
+        verdict: &credential_health::Verdict,
+    ) -> Option<&'static str> {
+        let reason = match verdict.credential {
+            credential_health::CredentialState::NeedsUserAction { action } => {
+                user_action_unschedulable_reason(action)
+            }
+            credential_health::CredentialState::Revoked => "oauth_revoked",
+            credential_health::CredentialState::Banned => "permanent_ban",
+            _ => return None,
+        };
+        self.apply_credential_lock(node_key, reason);
+        Some(reason)
+    }
+
     pub fn hydrate_credential_health_states(
         &self,
         states: &[PersistedCredentialHealthDto],
     ) -> usize {
-        self.health_tracker.hydrate(states, self.now_ms())
+        let now = self.now_ms();
+        let hydrated = self.health_tracker.hydrate(states, now);
+        if hydrated > 0 {
+            let snap = self.config.load();
+            let mut seen = HashSet::new();
+            for dto in states {
+                if !seen.insert(dto.node_key.as_str()) {
+                    continue;
+                }
+                if snap.raw.credential_health.mode_for_node_type(dto.node_type)
+                    != CredentialHealthMode::Enforce
+                {
+                    continue;
+                }
+                if let Some(v) = self.health_tracker.verdict_for(dto.node_key.as_str(), now) {
+                    self.apply_health_verdict_to_node(dto.node_key.as_str(), &v);
+                }
+            }
+        }
+        hydrated
     }
 
     pub fn observe_health(&self, req: HealthObserveRequest) -> HealthObserveResponse {
         let now = self.now_ms();
         let snap = self.config.load();
-        self.health_tracker
-            .observe_request(&req, &snap.raw, &self.delta_ring, now)
+        let resp = self
+            .health_tracker
+            .observe_request(&req, &snap.raw, &self.delta_ring, now);
+        if resp.mode == CredentialHealthMode::Enforce && resp.accepted > 0 && !resp.breaker_tripped
+        {
+            if let Some(v) = self.health_tracker.verdict_for(req.node_key.as_str(), now) {
+                self.apply_health_verdict_to_node(req.node_key.as_str(), &v);
+            }
+        }
+        resp
     }
 
     pub fn credential_replaced(
@@ -700,19 +765,16 @@ impl SchedulerEngine {
                         );
                         return FailureVerdict::Recorded;
                     }
-                    credential_health::CredentialState::NeedsUserAction { .. }
+                    credential_health::CredentialState::NeedsUserAction { action }
                         if matches!(
                             eff_class,
                             ErrorClass::PermanentBan | ErrorClass::AuthError
                         ) =>
                     {
-                        if let Some(rt) = self.nodes.get(&lease.node_key) {
-                            let mut st = rt.inner.lock();
-                            st.schedulable = false;
-                            st.dataplane_locked_unschedulable = true;
-                            st.unschedulable_reason = Some(CompactString::const_new("auth_dead"));
-                            st.sync_fast(&rt.fast);
-                        }
+                        self.apply_credential_lock(
+                            &lease.node_key,
+                            user_action_unschedulable_reason(action),
+                        );
                         self.events.emit(
                             SchedulerEventKind::NodeCooldown,
                             Some(lease.resolved_pool_id.clone()),
@@ -2193,6 +2255,56 @@ impl SchedulerEngine {
             ),
             _ => (origin_pool, false),
         };
+
+        // Admin diagnostic `pin_node_key` must never fail over to another node during `switch()`.
+        if let Some(pin_key) = req
+            .next_attempt
+            .pin_node_key
+            .as_deref()
+            .filter(|s| !s.is_empty())
+        {
+            if !req.next_attempt.is_admin_diagnostic {
+                return Err(ScheduleError::Forbidden(
+                    "pin_node_key requires is_admin_diagnostic=true".to_owned(),
+                ));
+            }
+            if req
+                .next_attempt
+                .exclude_nodes
+                .iter()
+                .any(|k| k.as_str() == pin_key)
+            {
+                let mut explain = DecisionExplain::new(
+                    &req.next_attempt.request_id,
+                    snap.config_version(),
+                    &req.next_attempt.origin_pool_id,
+                    &start_pool.id,
+                    &req.next_attempt.model,
+                    is_downgraded,
+                    req.next_attempt.machine_id.is_some(),
+                    req.next_attempt.session_id_source.clone(),
+                );
+                explain.excluded.push(ExcludedEntry {
+                    pool_id: start_pool.id.clone(),
+                    node: CompactString::from(pin_key),
+                    reason: ExcludeReason::ExplicitExclude,
+                    detail: "pinned_diagnostic_no_failover".to_owned(),
+                });
+                explain.decide_us = t_total.elapsed().as_micros() as u64;
+                return Err(ScheduleError::PoolExhausted {
+                    retry_after_sec: None,
+                    explain: Box::new(explain),
+                });
+            }
+            return self.acquire_pinned(
+                &snap,
+                start_pool,
+                pin_key,
+                &req.next_attempt,
+                false,
+                t_total,
+            );
+        }
 
         self.plan_and_reserve_holding_gate(
             &snap,
