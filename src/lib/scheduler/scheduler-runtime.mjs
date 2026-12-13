@@ -59,6 +59,7 @@ import { getActiveCodexRuntimeStore, mergeCodexRuntimeIntoVm } from '../pool/cod
 import { SettingsRepo } from '../db/repos/settings-repo.mjs'
 import { geminiSharedWindowQuotas } from '../gemini/quota-admission.mjs'
 import {
+  geminiEnvModelAllowlists,
   indexAccountModelCatalog,
   quotaGroupForModel,
   resolveGeminiModelAlias,
@@ -66,7 +67,11 @@ import {
   stripAntigravityPrefix,
 } from '../gemini/model-catalog.mjs'
 import { normalizeGeminiPoolStrategy, normalizeGeminiRouting } from '../gemini/routing-config.mjs'
-import { DEFAULT_GEMINI_WEIGHT, isTransientUnschedulableReason } from '../gemini/slot-prefs.mjs'
+import {
+  DEFAULT_GEMINI_WEIGHT,
+  geminiAccountBlockingErrorReason,
+  isTransientUnschedulableReason,
+} from '../gemini/slot-prefs.mjs'
 import {
   getGeminiPolicyAliasMap,
   isGeminiSeriesId,
@@ -407,7 +412,8 @@ export function inferModelFamily(model, protocol = '') {
     .toLowerCase()
     .replace(/^models\//, '')
   if (m) {
-    if (m.startsWith('ag-')) return 'gemini'
+    if (m.startsWith('ag-claude-') || m.startsWith('antigravity-claude-')) return 'other'
+    if (m.startsWith('anti-claude-') || m.startsWith('ag-')) return 'gemini'
     if (m.startsWith('claude')) return 'claude'
     if (m.startsWith('gemini') || m.startsWith('imagen') || m.startsWith('veo') || m.startsWith('gemma')) {
       return 'gemini'
@@ -881,9 +887,11 @@ function geminiUnschedulableReason(env) {
   if (env?.oauth_imported === true) return 'oauth_imported'
   if (env?.auth_state && env.auth_state !== 'authorized') return `auth_${env.auth_state}`
   if (env?.account && typeof env.account === 'object') {
-    if (env.account.state === 'reauth_required') return 'reauth_required'
+    const blockingErr = geminiAccountBlockingErrorReason(env.account)
+    if (blockingErr) return blockingErr
     const elig = typeof env.account.eligibility === 'string' ? env.account.eligibility.trim().toLowerCase() : ''
     if (elig === 'verification_required') return 'verification_required'
+    if (elig === 'location_unsupported') return 'location_unsupported'
     if (elig === 'ineligible' || env.account.ineligible === true) return 'account_ineligible'
   }
   if (env?.schedulable === false) {
@@ -1308,6 +1316,8 @@ function geminiEnvServesModelLocal(env, model, { allowUnprefixedGemini3p = false
   const wantLower = cleaned.toLowerCase()
   const wantStripped = stripAntigravityPrefix(cleaned).toLowerCase()
   const hadAgPrefix = wantLower.startsWith('ag-')
+  if (wantLower.startsWith('ag-claude-') || wantLower.startsWith('antigravity-claude-')) return false
+  if (/^claude-/i.test(cleaned)) return false
   return rawModels.some((entry) => {
     const eLower = String(entry || '')
       .trim()
@@ -1317,7 +1327,7 @@ function geminiEnvServesModelLocal(env, model, { allowUnprefixedGemini3p = false
     if (eLower === wantLower) return true
     const eStripped = stripAntigravityPrefix(eLower)
     if (hadAgPrefix && eStripped === wantStripped) return true
-    if (allowUnprefixedGemini3p && eStripped === wantStripped) return true
+    if (allowUnprefixedGemini3p && eStripped === wantStripped && !/^claude-/i.test(wantStripped)) return true
     return false
   })
 }
@@ -2305,6 +2315,8 @@ export class SchedulerRuntime {
         max_concurrency: Number(node.max_concurrency) || 0,
         max_sessions: Number(node.max_sessions) || 0,
         sessions: Array.isArray(node.sessions) ? node.sessions : [],
+        health_mode: node.health_mode ?? null,
+        health_verdict: node.health_verdict ?? null,
         source: 'rust-live',
       }
     }
@@ -3350,6 +3362,7 @@ export class SchedulerRuntime {
 
     const defaultGeminiConc = clampInt(geminiRouting.pool.max_concurrency_per_account, 1, 256, 20)
     const defaultGeminiSessions = clampInt(geminiRouting.pool.max_sessions_per_account, 1, 256, defaultGeminiConc)
+    const geminiAllowlists = geminiEnvModelAllowlists(geminiEnvs)
     for (let i = 0; i < geminiEnvs.length; i += 1) {
       const env = geminiEnvs[i]
       const node_id = String(env?.id ?? env?.env_id ?? env?.name ?? '').trim()
@@ -3380,6 +3393,7 @@ export class SchedulerRuntime {
         auto_weight_tier: schedInfo.mode === 'auto' ? clampInt(schedInfo.level, 1, 7, 1) : null,
         sub_weight: subWeight,
         supported_models: [],
+        ...(geminiAllowlists.has(node_id) ? { model_allowlist: geminiAllowlists.get(node_id) } : {}),
         capacity: {
           max_concurrency: maxConc,
           max_sessions: maxSessions,
@@ -3935,6 +3949,7 @@ export class SchedulerRuntime {
 
     const geminiEnvs = this.#loadGeminiEnvs()
     const omitGeminiDynamic = ownedDataplane.gemini
+    const geminiAllowlists = geminiEnvModelAllowlists(geminiEnvs)
     for (const env of geminiEnvs) {
       const node_id = String(env?.id ?? env?.env_id ?? env?.name ?? '').trim()
       if (!node_id) continue
@@ -3951,6 +3966,8 @@ export class SchedulerRuntime {
         proxy_ready: env?.proxy_ready !== false,
         crag_license_ok: env?.license_ok !== false,
         external_in_flight: Number.isFinite(extCount) && extCount > 0 ? Math.floor(extCount) : 0,
+        // Control-plane fact (never omitted): [] keeps the node a wildcard and clears a stale list.
+        model_allowlist: geminiAllowlists.get(node_id) || [],
       }
       if (!omitGeminiDynamic) {
         const quotaUtil = geminiSharedQuotaUtilPcts(env?.account, now)
@@ -4912,7 +4929,7 @@ export class SchedulerRuntime {
             continue
           }
         } else if (nodeCfg.node_type === 'gemini_env') {
-          if (!allowUnprefixedGemini3p && (modelFamily === 'claude' || modelFamily === 'openai')) continue
+          if (modelFamily === 'claude' || (!allowUnprefixedGemini3p && modelFamily === 'openai')) continue
           if (inv?.item && !geminiEnvServesModelLocal(inv.item, model, { allowUnprefixedGemini3p, requestedEffort }))
             continue
         } else if (nodeCfg.node_type === 'api_endpoint') {
