@@ -114,6 +114,7 @@ fn make_req(model: &str, family: ModelFamily) -> AcquireRequest {
         is_fable_model: false,
         model_group: None,
         bypass_model_group_quota: false,
+        ..Default::default()
     }
 }
 
@@ -1443,6 +1444,7 @@ async fn anthropic_draining_band_soft_sinks_new_sessions_blocks_new_past_limit_a
         is_fable_model: false,
         model_group: None,
         bypass_model_group_quota: false,
+        ..Default::default()
     };
 
     let release_ok = |e: &SchedulerEngine, lease_id: CompactString| {
@@ -2162,6 +2164,7 @@ async fn per_slot_concurrency_and_rpm_exceed_tier_defaults_without_clamping() {
         is_fable_model: false,
         model_group: None,
         bypass_model_group_quota: false,
+        ..Default::default()
     };
 
     // Acquire 3 concurrent requests (> tier max_concurrency=1 and > tier max_rpm=1).
@@ -2297,6 +2300,7 @@ fn codex_vm_honors_per_node_quota_override_limits_and_block_flags() {
         is_fable_model: false,
         model_group: None,
         bypass_model_group_quota: false,
+        ..Default::default()
     };
 
     // 65% >= override limit_5h (60%) must exclude node even though global limit_5h is 90%.
@@ -2421,6 +2425,8 @@ async fn anthropic_exhaustion_guard_applies_even_when_block_on_5h_and_7d_are_dis
         is_admin_diagnostic: false,
         pin_node_key: None,
         exclude_nodes: vec![],
+        transient_tried_nodes: vec![],
+        is_tool_continuation: false,
         keep_pin_on_model_gate: false,
         model_gated_node_keys: vec![],
         skip_session_gate: false,
@@ -2436,6 +2442,7 @@ async fn anthropic_exhaustion_guard_applies_even_when_block_on_5h_and_7d_are_dis
         is_fable_model: false,
         model_group: None,
         bypass_model_group_quota: false,
+        ..Default::default()
     };
 
     // 87% 7d >= 85% exhaustion_guard_new_session: new sessions blocked, continuing session allowed
@@ -2580,6 +2587,8 @@ async fn claude_family_never_admits_gemini_env_even_in_google_only_pool() {
         is_admin_diagnostic: false,
         pin_node_key: None,
         exclude_nodes: vec![],
+        transient_tried_nodes: vec![],
+        is_tool_continuation: false,
         keep_pin_on_model_gate: false,
         model_gated_node_keys: vec![],
         skip_session_gate: false,
@@ -2591,6 +2600,7 @@ async fn claude_family_never_admits_gemini_env_even_in_google_only_pool() {
         is_fable_model: false,
         model_group: None,
         bypass_model_group_quota: false,
+        ..Default::default()
     };
 
     let bare_claude = mk_req(
