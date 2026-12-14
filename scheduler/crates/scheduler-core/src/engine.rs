@@ -46,9 +46,8 @@ use scheduler_proto::{
     PoolAvailabilityState, PoolConfig, PoolId, PoolMemberConfig, Provider, QueueKind,
     ReleaseOutcome, ReleaseRequest, ReleaseResponse, RequestId, Role, ScheduleError,
     SchedulerEvent, SchedulerEventKind, ScopedMachineKey, ScopedSessionKey, SeatFullPolicy,
-    SelectedNodeInfo, SessionOverflowPolicy, SlotSwitchCause, SlotSwitchExplain,
-    StickyBindingDto, StickyDeleteKeyDto, StickyDeleteResponse, StickyEscapeExplain,
-    StickyEscapeReason,
+    SelectedNodeInfo, SessionOverflowPolicy, SlotSwitchCause, SlotSwitchExplain, StickyBindingDto,
+    StickyDeleteKeyDto, StickyDeleteResponse, StickyEscapeExplain, StickyEscapeReason,
     StickyListResponse, StickyQuery, StickyResetWatermarkDto, StickyScopeKind, SwitchRequest,
     TelemetryBatchRequest, TelemetryBatchResponse, TelemetrySource, UnrestRequest, UnrestResponse,
 };
