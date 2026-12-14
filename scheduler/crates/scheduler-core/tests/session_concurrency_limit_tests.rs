@@ -69,6 +69,9 @@ fn req(req_id: &str, sid: &str) -> AcquireRequest {
         min_config_version: 1,
         origin_pool_id: CompactString::const_new("p1"),
         jev_downgrade_pool_id: None,
+        transient_tried_nodes: vec![],
+        is_tool_continuation: false,
+        max_wait_ms: None,
         api_key_scope: ApiKeyScope {
             api_key_id: CompactString::const_new("k1"),
             pool_binding_mode: PoolBindingMode::StrictPool,
